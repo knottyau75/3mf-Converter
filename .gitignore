@@ -1,0 +1,28 @@
+# Python & testing
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Secrets, runtime data & local deploy scripts
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.sqlite3
+deploy.ps1
+*.tar
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Large binary test fixtures (>50 MB)
+tests/fixtures/creality_axolotl.3mf

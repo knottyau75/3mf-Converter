@@ -1,0 +1,2140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Elegoo CC2 3MF Converter & Manyfold Sync</title>
+  <style>
+    :root {
+      --bg: #0f131a;
+      --panel: #171d28;
+      --panel-hover: #1e2636;
+      --border: #2a3448;
+      --text: #e6edf7;
+      --muted: #8f9eb5;
+      --accent: #00bcd4;
+      --accent-hover: #00acc1;
+      --green: #2ecc71;
+      --yellow: #f1c40f;
+      --purple: #9b59b6;
+      --red: #e74c3c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: #121722;
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #00bcd4, #1976d2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+      color: #fff;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .status-pills {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      font-size: 12px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--green); }
+    .dot.warn { background: var(--yellow); }
+    .dot.err { background: var(--red); }
+
+    .container {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 20px 24px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 9px 18px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 14px;
+      transition: 0.15s;
+    }
+    .tab-btn:hover { background: var(--panel-hover); }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #091318;
+      border-color: var(--accent);
+    }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .card h2 {
+      margin: 0 0 10px 0;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .dropzone {
+      border: 2px dashed #394864;
+      border-radius: 12px;
+      padding: 32px 20px;
+      text-align: center;
+      background: #131822;
+      transition: 0.15s;
+      cursor: pointer;
+    }
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(0, 188, 212, 0.08);
+    }
+    .btn {
+      background: var(--accent);
+      color: #081217;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 7px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn.secondary {
+      background: #232c3d;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn.secondary:hover { background: #2c374b; }
+    .btn.purple {
+      background: #8e44ad;
+      color: #fff;
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .fs-list {
+      max-height: 330px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #121721;
+    }
+    .fs-item {
+      padding: 8px 12px;
+      border-bottom: 1px solid #1e2636;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .fs-item:hover { background: var(--panel-hover); }
+    .fs-item.cc2 { color: var(--green); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge.converted { background: rgba(46, 204, 113, 0.18); color: #2ecc71; }
+    .badge.skipped { background: rgba(143, 158, 181, 0.18); color: #b0bec5; }
+    .badge.failed { background: rgba(231, 76, 60, 0.2); color: #ff6b6b; }
+    .badge.warn { background: rgba(241, 196, 15, 0.2); color: #f1c40f; }
+    .badge.high { background: rgba(46, 204, 113, 0.18); color: #2ecc71; }
+    .badge.medium { background: rgba(241, 196, 15, 0.18); color: #f1c40f; }
+    .badge.ai { background: rgba(155, 89, 182, 0.25); color: #d291ff; }
+    .badge.empty { background: rgba(231, 76, 60, 0.18); color: #ff8a80; }
+
+    .swatch {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 1px solid rgba(255,255,255,0.4);
+      vertical-align: middle;
+      margin-right: 4px;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 920px;
+      width: 100%;
+      max-height: 88vh;
+      overflow-y: auto;
+      padding: 20px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .form-group.full { grid-column: 1 / -1; }
+    .form-group label {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    input[type="text"], textarea, select {
+      background: #10151e;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      width: 100%;
+    }
+    textarea { min-height: 70px; resize: vertical; }
+    .preview-strip {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 12px;
+      overflow-x: auto;
+    }
+    .preview-strip img {
+      width: 110px;
+      height: 110px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0d1118;
+    }
+    .tag-editor {
+      position: relative;
+      background: #10151e;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .tag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #232c3d;
+      border: 1px solid #394864;
+      color: var(--text);
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .tag-chip button {
+      background: none;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0;
+      font-size: 13px;
+      line-height: 1;
+    }
+    .tag-chip button:hover { color: var(--red); }
+    .tag-search-input {
+      border: none !important;
+      background: transparent !important;
+      outline: none;
+      min-width: 160px;
+      flex: 1;
+      padding: 3px 4px !important;
+    }
+    .tag-dropdown {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 100%;
+      margin-top: 4px;
+      background: #171d28;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      max-height: 210px;
+      overflow-y: auto;
+      z-index: 50;
+      display: none;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
+    .tag-dropdown.open { display: block; }
+    .tag-option {
+      padding: 7px 10px;
+      font-size: 13px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #202838;
+    }
+    .tag-option:hover { background: var(--panel-hover); }
+    .pkg-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 1020px) {
+      .pkg-split { grid-template-columns: 1fr; }
+    }
+    .preview-pane {
+      background: #111620;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      position: sticky;
+      top: 14px;
+    }
+    .preview-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .preview-stage {
+      position: relative;
+      width: 100%;
+      height: 360px;
+      background: radial-gradient(circle at 50% 35%, #1d2638 0%, #0d1118 100%);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .preview-stage canvas {
+      width: 100% !important;
+      height: 100% !important;
+      display: block;
+    }
+    .preview-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    .preview-stage pre {
+      margin: 0;
+      padding: 12px;
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .preview-file-list {
+      max-height: 220px;
+      overflow-y: auto;
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0d1118;
+    }
+    .preview-file-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      border-bottom: 1px solid #1b2230;
+    }
+    .preview-file-item:hover { background: var(--panel-hover); }
+    .preview-file-item.active {
+      background: rgba(0, 188, 212, 0.16);
+      border-left: 3px solid var(--accent);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">CC2</div>
+      <div>
+        <h1>Elegoo Centauri Carbon 2 — 3MF Converter & Manyfold Sync</h1>
+        <p>4-Slot CANVAS Multi-Color · Hybrid Design-Intent Mapping · Physics & Flow Clamping</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <div class="pill">
+        <span class="dot ok"></span>
+        <span>Target: <strong>Elegoo CC2 0.4mm (ElegooSlicer 1.5.x)</strong></span>
+      </div>
+      <div class="pill" id="pill-manyfold" style="cursor:pointer;" onclick="openSettingsModal('manyfold')" title="Click to configure Manyfold connection">
+        <span class="dot" id="dot-manyfold"></span>
+        <span id="txt-manyfold">Manyfold: checking...</span>
+      </div>
+      <div class="pill" id="pill-ai" style="cursor:pointer;" onclick="openSettingsModal('ai')" title="Click to configure AI Server connection">
+        <span class="dot" id="dot-ai"></span>
+        <span id="txt-ai">AI Server: checking...</span>
+      </div>
+      <div class="pill" style="cursor:pointer;" onclick="openSettingsModal('manyfold')" title="Configure Manyfold, AI Server, and storage paths">
+        <span>⚙️ <strong>Settings</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('convert')">1. Convert Files / Folders / Archives</button>
+      <button class="tab-btn" onclick="switchTab('jobs')">2. Conversion Jobs & Reports</button>
+      <button class="tab-btn" onclick="switchTab('manyfold')">3. Upload to Manyfold Library</button>
+    </div>
+
+    <!-- TAB 1: CONVERT -->
+    <div id="tab-convert" class="tab-content active">
+      <div class="grid-2">
+        <!-- Left: Browser Upload (Files / Folder / ZIP) -->
+        <div class="card">
+          <h2>
+            <span>Drag & Drop from Your PC</span>
+            <label style="font-size:12px; font-weight:normal; color:var(--muted);">
+              <input type="checkbox" id="upload-force" checked /> Force re-convert
+            </label>
+          </h2>
+          <p style="font-size:13px; color:var(--muted); margin-top:0;">
+            Drop single or multiple <code>.3mf</code>, <code>.stl</code>, <code>.obj</code> files, <code>.zip</code> / <code>.rar</code> / <code>.7z</code> archives, or an entire folder (with README & preview images).
+            <code>.3mf</code> files are saved as <code>&lt;name&gt; - CC2.3mf</code> / <code>&lt;archive&gt; - CC2.zip</code>; <code>.stl</code>/<code>.obj</code> and STL-only RAR/7z are prepared for Manyfold.
+          </p>
+          <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+            <div style="font-size:32px; margin-bottom:8px;">📦</div>
+            <div style="font-weight:600; margin-bottom:4px;">Drop .3mf / .stl / .obj files, .zip / .rar / .7z archives, or folders here</div>
+            <div style="font-size:12px; color:var(--muted);">or click to choose files</div>
+          </div>
+          <input type="file" id="file-input" multiple accept=".3mf,.stl,.obj,.zip,.rar,.7z,.png,.jpg,.jpeg,.txt,.md,.pdf" style="display:none" onchange="handleFileSelect(this.files)" />
+          <input type="file" id="folder-input" webkitdirectory directory multiple style="display:none" onchange="handleFileSelect(this.files)" />
+          <div style="margin-top:12px; display:flex; gap:10px; justify-content:space-between; align-items:center;">
+            <button class="btn secondary" onclick="document.getElementById('folder-input').click()">📁 Select Local Folder</button>
+            <span id="upload-status" style="font-size:13px; color:var(--muted);"></span>
+          </div>
+        </div>
+
+        <!-- Right: Worker Server Folder Browser -->
+        <div class="card">
+          <h2>
+            <span>Worker Server Folder Browser</span>
+            <div style="display:flex; gap:12px; font-size:12px; font-weight:normal; color:var(--muted);">
+              <label><input type="checkbox" id="srv-recursive" checked /> Recursive</label>
+              <label><input type="checkbox" id="srv-force" /> Force re-convert</label>
+            </div>
+          </h2>
+          <div style="display:flex; gap:8px; margin-bottom:10px;">
+            <input type="text" id="srv-path" placeholder="Select a folder below..." readonly />
+            <button class="btn secondary" onclick="browseServer('')">Roots</button>
+            <button class="btn secondary" id="btn-up" onclick="browseParent()">⬆ Up</button>
+          </div>
+          <div class="fs-list" id="fs-list"></div>
+          <div style="margin-top:12px; display:flex; gap:10px; justify-content:space-between; align-items:center;">
+            <button class="btn secondary" onclick="scanServerTarget()">🔍 Scan Target (Dry Run)</button>
+            <button class="btn" onclick="startServerConvert()">⚡ Convert Selected Path</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scan Preview Card -->
+      <div class="card" id="scan-card" style="display:none;">
+        <h2>
+          <span id="scan-title">Scan Preview</span>
+          <button class="btn" onclick="startServerConvert()">⚡ Convert All Ready Files</button>
+        </h2>
+        <div style="max-height:320px; overflow-y:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Type</th>
+                <th>Action</th>
+                <th>Target Output (Next to Source)</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="scan-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: JOBS & REPORTS -->
+    <div id="tab-jobs" class="tab-content">
+      <div class="card">
+        <h2>
+          <span>Recent Conversion Batches</span>
+          <div style="display:flex; gap:8px;">
+            <button class="btn secondary" onclick="loadJobs()">🔄 Refresh</button>
+            <button class="btn secondary" style="color:#ff8a80; border-color:#5a2d2d;" onclick="clearAllJobs()">🗑 Clear All</button>
+          </div>
+        </h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Job ID</th>
+              <th>Batch</th>
+              <th>Status</th>
+              <th>Progress</th>
+              <th>Converted</th>
+              <th>Skipped</th>
+              <th>Failed</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="jobs-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card" id="job-detail-card" style="display:none;">
+        <h2>
+          <span id="job-detail-title">Job Details</span>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <label style="font-size:12px; color:var(--muted); display:flex; align-items:center; gap:6px; font-weight:normal;" title="Let the vision model look at preview images when the title is not already known">
+              <input type="checkbox" id="use-image-hints" {{ 'checked' if ai_vision_enabled else '' }} /> Image hints
+            </label>
+            <a class="btn secondary" id="btn-download-all" href="#" target="_blank">⬇ Download Batch (.zip)</a>
+            <button class="btn purple" onclick="prepareSelectedForManyfold()">🚀 Send Selected to Manyfold Review</button>
+          </div>
+        </h2>
+        <table>
+          <thead>
+            <tr>
+              <th><input type="checkbox" id="chk-all-reports" checked onchange="toggleAllReports(this.checked)" /></th>
+              <th>Source File</th>
+              <th>Status</th>
+              <th>Source Printer</th>
+              <th>CC2 Target Preset & Plate</th>
+              <th>Filaments (CANVAS)</th>
+              <th>Changes & Warnings</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="job-reports-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 3: MANYFOLD UPLOAD & METADATA REVIEW -->
+    <div id="tab-manyfold" class="tab-content">
+      <div class="card">
+        <h2>
+          <span>Manyfold 3D Library Metadata Review</span>
+          <div style="display:flex; gap:12px; align-items:center; font-size:12px; font-weight:normal;">
+            <span class="badge high">🟢 High (3MF / datapackage)</span>
+            <span class="badge medium">🟡 Medium (README / Path)</span>
+            <span class="badge ai">🟣 AI Suggestion</span>
+            <a class="btn secondary" href="{{ manyfold_public_url }}" target="_blank">Open Manyfold ↗</a>
+          </div>
+        </h2>
+        <p id="manyfold-ai-note" style="font-size:13px; color:var(--muted); margin-top:0;">
+          Select converted files in Tab 2 ("Send Selected to Manyfold Review") or click "Send to Manyfold" on any file or server folder.
+        </p>
+        <div id="manyfold-packages-container"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Datalists for Manyfold autocomplete -->
+  <datalist id="dl-creators"></datalist>
+  <datalist id="dl-licenses">
+    <option value="CC-BY-4.0"></option>
+    <option value="CC-BY-SA-4.0"></option>
+    <option value="CC-BY-ND-4.0"></option>
+    <option value="CC-BY-NC-4.0"></option>
+    <option value="CC-BY-NC-SA-4.0"></option>
+    <option value="CC-BY-NC-ND-4.0"></option>
+    <option value="CC0-1.0"></option>
+    <option value="MIT"></option>
+    <option value="GPL-3.0-only"></option>
+    <option value="GPL-2.0-only"></option>
+    <option value="LGPL-3.0-only"></option>
+    <option value="Apache-2.0"></option>
+    <option value="BSD-3-Clause"></option>
+    <option value="BSD-2-Clause"></option>
+    <option value="MPL-2.0"></option>
+    <option value="Unlicense"></option>
+  </datalist>
+  <datalist id="dl-collections"></datalist>
+
+  <!-- Modal for Detailed Conversion Report -->
+  <div class="modal-backdrop" id="report-modal" onclick="if(event.target===this)closeReportModal()">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h2 style="margin:0;" id="modal-title">Conversion Report</h2>
+        <button class="btn secondary" onclick="closeReportModal()">✕ Close</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal for App Configuration (Manyfold, AI Server, Storage Paths) -->
+  <div class="modal-backdrop" id="settings-modal" onclick="if(event.target===this)closeSettingsModal()">
+    <div class="modal" style="max-width:660px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h2 style="margin:0;">⚙️ Application Settings & Connections</h2>
+        <button class="btn secondary" onclick="closeSettingsModal()">✕ Close</button>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:14px; border-bottom:1px solid var(--border); padding-bottom:8px;">
+        <button type="button" class="btn secondary cfg-tab-btn" id="cfg-tab-manyfold" onclick="switchSettingsSection('manyfold')">🗄️ Manyfold</button>
+        <button type="button" class="btn secondary cfg-tab-btn" id="cfg-tab-ai" onclick="switchSettingsSection('ai')">🤖 AI Server</button>
+        <button type="button" class="btn secondary cfg-tab-btn" id="cfg-tab-storage" onclick="switchSettingsSection('storage')">📁 Storage & Paths</button>
+      </div>
+
+      <div id="cfg-sec-manyfold" class="cfg-sec">
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Manyfold Internal URL</label>
+            <input type="text" id="cfg-mf-url" placeholder="http://localhost:3214" />
+          </div>
+          <div class="form-group">
+            <label>Manyfold Public Browser URL</label>
+            <input type="text" id="cfg-mf-public-url" placeholder="http://localhost:3214" />
+          </div>
+          <div class="form-group">
+            <label>OAuth Client ID</label>
+            <input type="text" id="cfg-mf-client-id" placeholder="Manyfold OAuth Application UID" />
+          </div>
+          <div class="form-group">
+            <label>OAuth Client Secret <span id="cfg-mf-secret-badge" style="color:var(--muted);"></span></label>
+            <input type="password" id="cfg-mf-client-secret" placeholder="Leave blank to keep existing secret" style="background:#10151e; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%;" />
+          </div>
+          <div class="form-group">
+            <label>Manyfold Libraries Mount</label>
+            <input type="text" id="cfg-mf-libs" placeholder="/libraries" />
+          </div>
+          <div class="form-group">
+            <label>Manyfold SQLite DB Path (Optional)</label>
+            <input type="text" id="cfg-mf-db" placeholder="/manyfold-config/manyfold.sqlite3" />
+          </div>
+        </div>
+      </div>
+
+      <div id="cfg-sec-ai" class="cfg-sec" style="display:none;">
+        <p style="font-size:12px; color:var(--muted); margin-top:0;">
+          Connect an <strong>OpenWebUI</strong> instance or direct <strong>Ollama</strong> server for metadata extraction &amp; English translation.
+        </p>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>OpenWebUI URL</label>
+            <input type="text" id="cfg-ai-ow-url" placeholder="http://localhost:8080" />
+          </div>
+          <div class="form-group">
+            <label>Direct Ollama URL</label>
+            <input type="text" id="cfg-ai-ollama-url" placeholder="http://localhost:11434" />
+          </div>
+          <div class="form-group">
+            <label>OpenWebUI Email (Optional Login)</label>
+            <input type="text" id="cfg-ai-ow-email" placeholder="you@example.com" />
+          </div>
+          <div class="form-group">
+            <label>OpenWebUI Password (Optional Login)</label>
+            <input type="password" id="cfg-ai-ow-pass" placeholder="Only needed to mint a new token" style="background:#10151e; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%;" />
+          </div>
+          <div class="form-group full">
+            <label>Or OpenWebUI API Key <span id="cfg-ai-key-badge" style="color:var(--muted);"></span></label>
+            <input type="password" id="cfg-ai-ow-key" placeholder="Leave blank to keep existing key" style="background:#10151e; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%;" />
+          </div>
+          <div class="form-group">
+            <label>Text Model</label>
+            <input type="text" id="cfg-ai-text-model" placeholder="qwen2.5-coder:14b" />
+          </div>
+          <div class="form-group">
+            <label>Vision Model</label>
+            <input type="text" id="cfg-ai-vision-model" placeholder="qwen2.5vl:7b" />
+          </div>
+          <div class="form-group full">
+            <label style="justify-content:flex-start; gap:8px; color:var(--text);">
+              <input type="checkbox" id="cfg-ai-vision-enabled" />
+              Enable Vision-model image analysis by default
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div id="cfg-sec-storage" class="cfg-sec" style="display:none;">
+        <div class="form-grid">
+          <div class="form-group full">
+            <label>Allowed Browse Roots (colon-separated on Linux/Docker, semicolon on Windows)</label>
+            <input type="text" id="cfg-allowed-roots" placeholder="/data/models:/libraries" />
+          </div>
+          <div class="form-group">
+            <label>Uploads Staging Directory</label>
+            <input type="text" id="cfg-uploads-dir" placeholder="/data/models/converted/uploads" />
+          </div>
+          <div class="form-group">
+            <label>Worker Threads</label>
+            <input type="number" id="cfg-workers" min="1" max="32" value="4" style="background:#10151e; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%;" />
+          </div>
+        </div>
+      </div>
+
+      <div id="settings-modal-status" style="margin-top:12px; font-size:13px;"></div>
+      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <button type="button" class="btn secondary" onclick="testManyfoldFromModal()">🔌 Test Manyfold</button>
+        <div style="display:flex; gap:10px;">
+          <button type="button" class="btn" onclick="saveAllSettings()">💾 Save &amp; Apply Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentParentPath = "";
+    let currentServerPath = "";
+    let activeJobId = null;
+    let activeJobReports = [];
+    let pollTimer = null;
+    let jobDetailSeq = 0;  // increments per openJobDetail() call so stale responses can be discarded
+    let manyfoldCollections = [];
+    let manyfoldCreators = [];
+    let manyfoldTags = [];
+    let packageTagsMap = {};
+    let fsEntries = [];  // current /api/fs/list entries, referenced by index from click handlers
+    const tagOptionsByPackage = {};  // per-package tag dropdown values, referenced by index from option handlers
+    const tagLookupSeq = {};  // per-package counter used to discard stale tag-search responses
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab-btn').forEach((b, idx) => {
+        const map = ['convert', 'jobs', 'manyfold'];
+        b.classList.toggle('active', map[idx] === name);
+      });
+      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      if (name === 'jobs') loadJobs();
+    }
+
+    async function refreshStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const d = await res.json();
+        const mfDot = document.getElementById('dot-manyfold');
+        const mfTxt = document.getElementById('txt-manyfold');
+        if (d.manyfold && d.manyfold.online) {
+          mfDot.className = 'dot ok';
+          mfTxt.innerHTML = `Manyfold: <strong>Online (${d.manyfold.total_models} models)</strong>`;
+        } else {
+          mfDot.className = 'dot err';
+          mfTxt.textContent = 'Manyfold: Offline';
+        }
+
+        const aiDot = document.getElementById('dot-ai');
+        const aiTxt = document.getElementById('txt-ai');
+        if (d.ai_server && d.ai_server.online) {
+          aiDot.className = 'dot ok';
+          aiTxt.innerHTML = `AI Server: <strong>Online (${d.ai_server.models.length} models)</strong>`;
+        } else if (d.ai_server && d.ai_server.needs_auth) {
+          aiDot.className = 'dot warn';
+          aiTxt.innerHTML = `AI Server: <strong>Click to Link OpenWebUI</strong>`;
+        } else {
+          aiDot.className = 'dot warn';
+          aiTxt.textContent = 'AI Server: Click to Configure';
+        }
+      } catch (e) {}
+    }
+
+    function switchSettingsSection(sec) {
+      ['manyfold', 'ai', 'storage'].forEach(s => {
+        const el = document.getElementById('cfg-sec-' + s);
+        const btn = document.getElementById('cfg-tab-' + s);
+        if (el) el.style.display = (s === sec) ? 'block' : 'none';
+        if (btn) {
+          btn.style.borderColor = (s === sec) ? 'var(--accent)' : 'var(--border)';
+          btn.style.color = (s === sec) ? 'var(--accent)' : 'var(--text)';
+        }
+      });
+    }
+
+    async function openSettingsModal(section = 'manyfold') {
+      switchSettingsSection(section);
+      document.getElementById('settings-modal-status').innerHTML = '';
+      document.getElementById('settings-modal').classList.add('open');
+      try {
+        const res = await fetch('/api/config');
+        if (res.ok) {
+          const d = await res.json();
+          const c = d.config || {};
+          document.getElementById('cfg-mf-url').value = c.manyfold_url || '';
+          document.getElementById('cfg-mf-public-url').value = c.manyfold_public_url || '';
+          document.getElementById('cfg-mf-client-id').value = c.manyfold_client_id || '';
+          document.getElementById('cfg-mf-client-secret').value = '';
+          document.getElementById('cfg-mf-secret-badge').textContent = c.has_manyfold_secret ? '(Saved)' : '(Not set)';
+          document.getElementById('cfg-mf-libs').value = c.manyfold_libraries_mount || '';
+          document.getElementById('cfg-mf-db').value = c.manyfold_db_path || '';
+
+          document.getElementById('cfg-ai-ow-url').value = c.openwebui_url || '';
+          document.getElementById('cfg-ai-ollama-url').value = c.ollama_url || '';
+          document.getElementById('cfg-ai-ow-key').value = '';
+          document.getElementById('cfg-ai-key-badge').textContent = c.has_openwebui_api_key ? '(Saved)' : '(Not set)';
+          document.getElementById('cfg-ai-ow-email').value = '';
+          document.getElementById('cfg-ai-ow-pass').value = '';
+          document.getElementById('cfg-ai-text-model').value = c.ollama_text_model || '';
+          document.getElementById('cfg-ai-vision-model').value = c.ollama_vision_model || '';
+          document.getElementById('cfg-ai-vision-enabled').checked = Boolean(c.ai_vision_enabled);
+
+          document.getElementById('cfg-allowed-roots').value = c.allowed_roots || '';
+          document.getElementById('cfg-uploads-dir').value = c.uploads_converted_dir || '';
+          document.getElementById('cfg-workers').value = c.workers || 4;
+        }
+      } catch (e) {}
+    }
+    function closeSettingsModal() {
+      document.getElementById('settings-modal').classList.remove('open');
+    }
+    function openAiConfigModal() { openSettingsModal('ai'); }
+
+    async function saveAllSettings() {
+      const st = document.getElementById('settings-modal-status');
+      st.innerHTML = '<span style="color:var(--yellow);">Saving & verifying connections...</span>';
+      const payload = {
+        manyfold_url: document.getElementById('cfg-mf-url').value.trim(),
+        manyfold_public_url: document.getElementById('cfg-mf-public-url').value.trim(),
+        manyfold_client_id: document.getElementById('cfg-mf-client-id').value.trim(),
+        manyfold_client_secret: document.getElementById('cfg-mf-client-secret').value,
+        manyfold_libraries_mount: document.getElementById('cfg-mf-libs').value.trim(),
+        manyfold_db_path: document.getElementById('cfg-mf-db').value.trim(),
+        openwebui_url: document.getElementById('cfg-ai-ow-url').value.trim(),
+        ollama_url: document.getElementById('cfg-ai-ollama-url').value.trim(),
+        email: document.getElementById('cfg-ai-ow-email').value.trim(),
+        password: document.getElementById('cfg-ai-ow-pass').value,
+        openwebui_api_key: document.getElementById('cfg-ai-ow-key').value.trim(),
+        ollama_text_model: document.getElementById('cfg-ai-text-model').value.trim(),
+        ollama_vision_model: document.getElementById('cfg-ai-vision-model').value.trim(),
+        ai_vision_enabled: document.getElementById('cfg-ai-vision-enabled').checked,
+        allowed_roots: document.getElementById('cfg-allowed-roots').value.trim(),
+        uploads_converted_dir: document.getElementById('cfg-uploads-dir').value.trim(),
+        workers: parseInt(document.getElementById('cfg-workers').value || '4', 10),
+      };
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        st.innerHTML = `<span style="color:var(--red);">Error: ${escapeHtml(d.detail || 'Failed to save settings')}</span>`;
+        return;
+      }
+      const mfMsg = (d.manyfold && d.manyfold.online)
+        ? `✅ Manyfold: Online (${d.manyfold.total_models} models)`
+        : `⚠️ Manyfold: ${escapeHtml((d.manyfold && d.manyfold.error) || 'Offline')}`;
+      const aiMsg = (d.ai_server && d.ai_server.online)
+        ? `✅ AI: Online (${(d.ai_server.models || []).length} models)`
+        : `⚠️ AI: ${escapeHtml((d.ai_server && d.ai_server.error) || 'Offline')}`;
+      st.innerHTML = `<div>Saved! ${mfMsg} · ${aiMsg}</div>`;
+      await refreshStatus();
+      browseServer('');
+    }
+
+    async function testManyfoldFromModal() {
+      const st = document.getElementById('settings-modal-status');
+      st.innerHTML = '<span style="color:var(--yellow);">Testing Manyfold connection...</span>';
+      const res = await fetch('/api/manyfold/test', { method: 'POST' });
+      const d = await res.json();
+      if (d.online) {
+        st.innerHTML = `<span style="color:var(--green);">✅ Manyfold Online! (${d.total_models} models)</span>`;
+      } else {
+        st.innerHTML = `<span style="color:var(--red);">❌ Manyfold Offline: ${escapeHtml(d.error || 'Connection failed')}</span>`;
+      }
+    }
+
+    async function loadManyfoldOptions() {
+      try {
+        const res = await fetch('/api/manyfold/options');
+        const d = await res.json();
+        manyfoldCreators = d.creators || [];
+        manyfoldCollections = d.collections || [];
+        manyfoldTags = d.tags || [];
+        const dlCr = document.getElementById('dl-creators');
+        const dlCo = document.getElementById('dl-collections');
+        dlCr.innerHTML = manyfoldCreators.map(c => `<option value="${escapeHtml(c.name)}"></option>`).join('');
+        dlCo.innerHTML = manyfoldCollections.map(c => `<option value="${escapeHtml(c.name)}"></option>`).join('');
+      } catch (e) {}
+    }
+
+    async function browseServer(path) {
+      try {
+        const res = await fetch('/api/fs/list?path=' + encodeURIComponent(path));
+        if (!res.ok) return;
+        const d = await res.json();
+        currentServerPath = d.current || "";
+        currentParentPath = d.parent || "";
+        document.getElementById('srv-path').value = currentServerPath || "(Allow-listed Root Folders)";
+        const listEl = document.getElementById('fs-list');
+        fsEntries = d.entries || [];
+        if (!d.entries || d.entries.length === 0) {
+          listEl.innerHTML = '<div style="padding:14px; color:var(--muted); font-size:13px;">No .3mf / .stl / .obj / .zip / .rar / .7z files or subfolders in this directory.</div>';
+          return;
+        }
+        listEl.innerHTML = d.entries.map((e, idx) => {
+          const lowN = e.name.toLowerCase();
+          const icon = e.is_dir ? '📁' : ((lowN.endsWith('.zip') || lowN.endsWith('.rar') || lowN.endsWith('.7z')) ? '🗜️' : ((lowN.endsWith('.stl') || lowN.endsWith('.obj')) ? '📐' : '🧊'));
+          const sizeStr = e.is_dir ? '' : `(${(e.size / 1024 / 1024).toFixed(2)} MB)`;
+          const cc2Badge = e.is_cc2 ? '<span class="badge converted" style="margin-left:6px;">CC2</span>' : '';
+          // Only the numeric index goes into the handler; the path itself stays in JS-owned state,
+          // so a crafted filename containing quotes cannot break out of the attribute.
+          return `<div class="fs-item ${e.is_cc2 ? 'cc2' : ''}" onclick="onFsItemClickByIndex(${idx})">
+            <div>${icon} <strong>${escapeHtml(e.name)}</strong> ${cc2Badge}</div>
+            <div style="color:var(--muted); font-size:12px;">${sizeStr}</div>
+          </div>`;
+        }).join('');
+      } catch (e) {}
+    }
+
+    function onFsItemClickByIndex(idx) {
+      const entry = fsEntries[idx];
+      if (entry) onFsItemClick(entry.path, entry.is_dir);
+    }
+
+    function onFsItemClick(path, isDir) {
+      if (isDir) {
+        browseServer(path);
+      } else {
+        currentServerPath = path;
+        document.getElementById('srv-path').value = path;
+      }
+    }
+
+    function browseParent() {
+      browseServer(currentParentPath || "");
+    }
+
+    async function scanServerTarget() {
+      if (!currentServerPath) {
+        alert("Please select a server folder or file first.");
+        return;
+      }
+      const recursive = document.getElementById('srv-recursive').checked;
+      const force = document.getElementById('srv-force').checked;
+      const res = await fetch('/api/convert/scan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({path: currentServerPath, recursive, force})
+      });
+      const d = await res.json();
+      const card = document.getElementById('scan-card');
+      card.style.display = 'block';
+      document.getElementById('scan-title').textContent = `Scan Preview: ${d.to_convert} to convert, ${d.to_skip} to skip (Total: ${d.total})`;
+      document.getElementById('scan-tbody').innerHTML = (d.items || []).map(it => `
+        <tr>
+          <td><strong>${escapeHtml(it.name)}</strong></td>
+          <td><code>${it.type.toUpperCase()}</code></td>
+          <td><span class="badge ${it.action === 'convert' ? 'converted' : 'skipped'}">${it.action.toUpperCase()}</span></td>
+          <td style="font-size:12px; color:var(--muted);">${escapeHtml(it.output)}</td>
+          <td style="font-size:12px;">${escapeHtml(it.reason || 'Ready to convert')}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function startServerConvert() {
+      if (!currentServerPath) {
+        alert("Please select a server folder or file first.");
+        return;
+      }
+      const recursive = document.getElementById('srv-recursive').checked;
+      const force = document.getElementById('srv-force').checked;
+      const res = await fetch('/api/convert/server', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({path: currentServerPath, recursive, force})
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || "Conversion request failed");
+        return;
+      }
+      const d = await res.json();
+      activeJobId = d.job_id;
+      switchTab('jobs');
+      openJobDetail(d.job_id);
+    }
+
+    // Drag and drop support (including recursive directory traversal via webkitGetAsEntry)
+    const dz = document.getElementById('dropzone');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', async e => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      const items = e.dataTransfer.items;
+      if (items && items.length > 0 && items[0].webkitGetAsEntry) {
+        const collected = [];
+        const traverse = (entry, prefix = "") => new Promise(resolve => {
+          if (entry.isFile) {
+            entry.file(f => {
+              collected.push({file: f, relPath: prefix + f.name});
+              resolve();
+            }, () => resolve());
+          } else if (entry.isDirectory) {
+            const reader = entry.createReader();
+            const readBatch = () => {
+              reader.readEntries(async entries => {
+                if (!entries.length) { resolve(); return; }
+                for (const child of entries) {
+                  await traverse(child, prefix + entry.name + "/");
+                }
+                readBatch();
+              }, () => resolve());
+            };
+            readBatch();
+          } else {
+            resolve();
+          }
+        });
+        const rootEntries = [];
+        for (let i = 0; i < items.length; i++) {
+          const en = items[i].webkitGetAsEntry();
+          if (en) rootEntries.push(en);
+        }
+        for (const en of rootEntries) {
+          await traverse(en, "");
+        }
+        if (collected.length > 0) {
+          await uploadCollectedFiles(collected);
+          return;
+        }
+      }
+      if (e.dataTransfer.files.length > 0) {
+        await handleFileSelect(e.dataTransfer.files);
+      }
+    });
+
+    async function handleFileSelect(fileList) {
+      const collected = [];
+      for (let i = 0; i < fileList.length; i++) {
+        const f = fileList[i];
+        collected.push({file: f, relPath: f.webkitRelativePath || f.name});
+      }
+      await uploadCollectedFiles(collected);
+    }
+
+    async function uploadCollectedFiles(collected) {
+      const statusEl = document.getElementById('upload-status');
+      statusEl.textContent = `Uploading ${collected.length} file(s)...`;
+      const fd = new FormData();
+      const relPaths = [];
+      for (const item of collected) {
+        fd.append('files', item.file);
+        relPaths.push(item.relPath);
+      }
+      fd.append('relative_paths', JSON.stringify(relPaths));
+      fd.append('force', document.getElementById('upload-force').checked ? 'true' : 'false');
+
+      const res = await fetch('/api/convert/upload', {method: 'POST', body: fd});
+      if (!res.ok) {
+        const err = await res.json();
+        statusEl.textContent = 'Error: ' + (err.detail || 'Upload failed');
+        return;
+      }
+      const d = await res.json();
+      statusEl.textContent = `Started Job #${d.job_id}`;
+      activeJobId = d.job_id;
+      switchTab('jobs');
+      openJobDetail(d.job_id);
+    }
+
+    async function loadJobs() {
+      const res = await fetch('/api/jobs');
+      const d = await res.json();
+      const tbody = document.getElementById('jobs-tbody');
+      if (!d.jobs || d.jobs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">No conversion jobs yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = d.jobs.map(j => `
+        <tr>
+          <td><code>${j.job_id}</code></td>
+          <td><strong>${escapeHtml(j.title)}</strong></td>
+          <td><span class="badge ${j.status === 'completed' ? 'converted' : 'warn'}">${j.status.toUpperCase()}</span></td>
+          <td>${j.completed_items} / ${j.total_items}</td>
+          <td style="color:var(--green); font-weight:600;">${j.converted_count}</td>
+          <td style="color:var(--muted);">${j.skipped_count}</td>
+          <td style="color:var(--red);">${j.failed_count}</td>
+          <td style="display:flex; gap:6px;">
+            <button class="btn secondary" onclick="openJobDetail('${j.job_id}')">Inspect Reports</button>
+            <button class="btn secondary" style="color:#ff8a80;" onclick="deleteJob('${j.job_id}')" ${j.status === 'running' ? 'disabled' : ''} title="Remove job & staged upload files">🗑</button>
+          </td>
+        </tr>
+      `).join('');
+      if (activeJobId && (d.jobs || []).some(j => j.job_id === activeJobId)) {
+        openJobDetail(activeJobId);
+      } else {
+        activeJobId = null;
+        document.getElementById('job-detail-card').style.display = 'none';
+      }
+    }
+
+    async function deleteJob(jobId) {
+      const res = await fetch('/api/jobs/' + encodeURIComponent(jobId), {method: 'DELETE'});
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || 'Could not delete job');
+        return;
+      }
+      if (activeJobId === jobId) {
+        activeJobId = null;
+        document.getElementById('job-detail-card').style.display = 'none';
+      }
+      await loadJobs();
+    }
+
+    async function clearAllJobs() {
+      if (!confirm('Clear all completed jobs from the list and delete temporary browser-uploaded files? (Server folder and Manyfold library files will not be touched.)')) {
+        return;
+      }
+      await fetch('/api/jobs', {method: 'DELETE'});
+      activeJobId = null;
+      document.getElementById('job-detail-card').style.display = 'none';
+      await loadJobs();
+    }
+
+    async function openJobDetail(jobId) {
+      activeJobId = jobId;
+      // Tag this request: if another openJobDetail() starts (or the job is cleared) before it finishes,
+      // the older response is discarded instead of overwriting the newer view.
+      const seq = ++jobDetailSeq;
+      const res = await fetch('/api/jobs/' + jobId);
+      if (seq !== jobDetailSeq || activeJobId !== jobId) return;
+      if (!res.ok) return;
+      const job = await res.json();
+      if (seq !== jobDetailSeq || activeJobId !== jobId) return;
+      activeJobReports = job.reports || [];
+      document.getElementById('job-detail-card').style.display = 'block';
+      document.getElementById('job-detail-title').textContent = `Batch: ${job.title} (${job.status.toUpperCase()} — ${job.completed_items}/${job.total_items})`;
+      document.getElementById('btn-download-all').href = `/api/jobs/${jobId}/download-all`;
+
+      const tbody = document.getElementById('job-reports-tbody');
+      // Keep the user's selections across polling re-renders (reports are only appended, so indices stay stable)
+      const checkedByIdx = {};
+      tbody.querySelectorAll('.chk-rep').forEach(c => { checkedByIdx[c.getAttribute('data-idx')] = c.checked; });
+      tbody.innerHTML = activeJobReports.map((r, idx) => {
+        const srcName = (r.source_file || '').split(/[\\/]/).pop();
+        const isChecked = checkedByIdx[idx] === undefined ? r.status !== 'failed' : checkedByIdx[idx];
+        const statusCls = r.status === 'converted' ? 'converted' : (r.status === 'skipped' ? 'skipped' : 'failed');
+        const fils = (r.target && r.target.filaments) || [];
+        const swatches = fils.map(f => `<span class="swatch" style="background:${escapeHtml(f.colour)}" title="Slot #${f.slot}: ${escapeHtml(f.target_preset)} (${escapeHtml(f.colour)})"></span>`).join('');
+        const warnCnt = (r.warnings || []).length;
+        const clampCnt = (r.clamped || []).length;
+        const carriedCnt = Object.keys(r.carried || {}).length;
+        const rawOut = (r.output_file || '').split('::')[0];
+        const canDownload = r.status === 'converted' && rawOut;
+        return `
+          <tr>
+            <td><input type="checkbox" class="chk-rep" data-idx="${idx}" ${isChecked ? 'checked' : ''} /></td>
+            <td>
+              <strong>${escapeHtml(srcName)}</strong>
+              <div style="font-size:11px; color:var(--muted);">${escapeHtml(r.output_file || '')}</div>
+            </td>
+            <td><span class="badge ${statusCls}">${r.status.toUpperCase()}</span></td>
+            <td>${escapeHtml((r.source && r.source.app) || '')}<br/><span style="font-size:11px; color:var(--muted);">${escapeHtml((r.source && r.source.printer) || '')}</span></td>
+            <td>${escapeHtml((r.target && r.target.process) || '-')}<br/><span style="font-size:11px; color:var(--muted);">${escapeHtml((r.target && r.target.plate) || '')}</span></td>
+            <td>${swatches} <span style="font-size:12px;">(${fils.length})</span></td>
+            <td>
+              ${r.skip_reason ? `<span style="color:var(--muted); font-size:12px;">${escapeHtml(r.skip_reason)}</span>` : ''}
+              ${r.error ? `<span style="color:var(--red); font-size:12px;">${escapeHtml(r.error)}</span>` : ''}
+              ${r.status === 'converted' ? `<span class="badge converted">${carriedCnt} carried</span>` : ''}
+              ${clampCnt > 0 ? `<span class="badge warn">${clampCnt} clamped</span>` : ''}
+              ${warnCnt > 0 ? `<span class="badge warn">⚠️ ${warnCnt} warning(s)</span>` : ''}
+            </td>
+            <td style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn secondary" onclick="showReportModal(${idx})">Details</button>
+              ${canDownload ? `<a class="btn" href="/api/download?path=${encodeURIComponent(rawOut)}">⬇ Download</a>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      if (pollTimer) clearTimeout(pollTimer);
+      if (job.status === 'running') {
+        pollTimer = setTimeout(() => openJobDetail(jobId), 1500);
+      }
+    }
+
+    function toggleAllReports(checked) {
+      document.querySelectorAll('.chk-rep').forEach(c => c.checked = checked);
+    }
+
+    function showReportModal(idx) {
+      const r = activeJobReports[idx];
+      if (!r) return;
+      document.getElementById('modal-title').textContent = 'Conversion Report: ' + ((r.source_file || '').split(/[\\/]/).pop());
+      const fils = (r.target && r.target.filaments) || [];
+      const carriedEntries = Object.entries(r.carried || {});
+      const clampedList = r.clamped || [];
+      const warningsList = r.warnings || [];
+      const droppedList = r.dropped || [];
+
+      let html = `
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px; font-size:13px;">
+          <div style="background:#111620; padding:12px; border-radius:8px; border:1px solid var(--border);">
+            <strong>Source Project</strong><br/>
+            App: ${escapeHtml((r.source && r.source.app) || '')}<br/>
+            Printer: ${escapeHtml((r.source && r.source.printer) || '')} (${(r.source && r.source.nozzle) || 0.4} mm)<br/>
+            Plates: ${(r.source && r.source.plates) || 1} · Objects: ${(r.stats && r.stats.objects) || 0} · Triangles: ${(r.stats && r.stats.triangles) || 0} (Painted: ${(r.stats && r.stats.painted_triangles) || 0})
+          </div>
+          <div style="background:#111620; padding:12px; border-radius:8px; border:1px solid var(--border);">
+            <strong>Elegoo CC2 + CANVAS Target</strong><br/>
+            Printer: ${escapeHtml((r.target && r.target.printer) || '')}<br/>
+            Process: <code>${escapeHtml((r.target && r.target.process) || '')}</code><br/>
+            Build Plate: <strong>${escapeHtml((r.target && r.target.plate) || '')}</strong> (Plates: ${(r.target && r.target.plates) || 1})
+          </div>
+        </div>
+      `;
+
+      if (warningsList.length > 0) {
+        html += `<div style="background:rgba(241,196,15,0.12); border:1px solid #f1c40f; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:13px;">
+          <strong>⚠️ Safety & CANVAS Warnings</strong>
+          <ul style="margin:6px 0 0 18px; padding:0;">${warningsList.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
+        </div>`;
+      }
+
+      html += `<h3 style="font-size:14px; margin:12px 0 6px;">Filament Slot Mapping (${fils.length} Slot${fils.length===1?'':'s'})</h3>
+        <table><thead><tr><th>Slot</th><th>Colour</th><th>Source Profile</th><th>Mapped Elegoo @ECC2 Preset</th></tr></thead><tbody>
+        ${fils.map(f => `<tr><td>#${f.slot}</td><td><span class="swatch" style="background:${escapeHtml(f.colour)}"></span><code>${escapeHtml(f.colour)}</code></td><td>${escapeHtml(f.source_profile)}</td><td><strong>${escapeHtml(f.target_preset)}</strong></td></tr>`).join('')}
+        </tbody></table>`;
+
+      if (clampedList.length > 0) {
+        html += `<h3 style="font-size:14px; margin:14px 0 6px;">Clamped Settings (${clampedList.length})</h3>
+          <table><thead><tr><th>Setting Key</th><th>Source Value</th><th>CC2 Safe Value</th><th>Reason</th></tr></thead><tbody>
+          ${clampedList.map(c => `<tr><td><code>${escapeHtml(c.key)}</code></td><td>${escapeHtml(c.from)}</td><td><strong style="color:var(--green);">${escapeHtml(c.to)}</strong></td><td>${escapeHtml(c.reason)}</td></tr>`).join('')}
+          </tbody></table>`;
+      }
+
+      if (carriedEntries.length > 0) {
+        html += `<h3 style="font-size:14px; margin:14px 0 6px;">Carried Design-Intent Settings (${carriedEntries.length})</h3>
+          <table><thead><tr><th>Setting Key</th><th>Carried Value</th></tr></thead><tbody>
+          ${carriedEntries.map(([k, v]) => `<tr><td><code>${escapeHtml(k)}</code></td><td>${escapeHtml(String(v))}</td></tr>`).join('')}
+          </tbody></table>`;
+      }
+
+      if (droppedList.length > 0) {
+        html += `<h3 style="font-size:14px; margin:14px 0 6px;">Dropped Non-Elegoo Keys (${droppedList.length})</h3>
+          <div style="font-size:12px; color:var(--muted); background:#10151e; padding:10px; border-radius:6px;">${droppedList.map(k => `<code>${escapeHtml(k)}</code>`).join(', ')}</div>`;
+      }
+
+      document.getElementById('modal-body').innerHTML = html;
+      document.getElementById('report-modal').classList.add('open');
+    }
+
+    function closeReportModal() {
+      document.getElementById('report-modal').classList.remove('open');
+    }
+
+    async function prepareSelectedForManyfold() {
+      const selectedPaths = [];
+      document.querySelectorAll('.chk-rep').forEach(chk => {
+        if (chk.checked) {
+          const idx = parseInt(chk.getAttribute('data-idx'), 10);
+          const rep = activeJobReports[idx];
+          if (rep) {
+            const p = ((rep.status === 'converted' && rep.output_file) ? rep.output_file : (rep.output_file && rep.output_file.toLowerCase().endsWith('.zip') ? rep.output_file : (rep.source_file || rep.output_file || ''))).split('::')[0];
+            if (p && !selectedPaths.includes(p)) selectedPaths.push(p);
+          }
+        }
+      });
+      if (selectedPaths.length === 0) {
+        alert("Please select at least one converted file first.");
+        return;
+      }
+      switchTab('manyfold');
+      const container = document.getElementById('manyfold-packages-container');
+      container.innerHTML = '<div style="padding:18px; color:var(--muted);">Extracting metadata from 3MFs, READMEs, and images...</div>';
+
+      await loadManyfoldOptions();
+      const res = await fetch('/api/manyfold/prepare', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({paths: selectedPaths, use_ai: true, use_ai_images: document.getElementById('use-image-hints')?.checked ?? false})
+      });
+      const d = await res.json();
+      if (d.collections) manyfoldCollections = d.collections;
+      if (d.creators) manyfoldCreators = d.creators;
+      if (d.tags) manyfoldTags = d.tags;
+      if (d.ai_note) {
+        document.getElementById('manyfold-ai-note').textContent = d.ai_note;
+      }
+      renderManyfoldPackages(d.packages || []);
+    }
+
+    function badgeForConfidence(conf, src) {
+      const labels = {
+        high: '🟢 3MF / datapackage',
+        medium: '🟡 README / Path',
+        ai: '🟣 AI Guess',
+        empty: '🔴 Missing — Please Fill'
+      };
+      return `<span class="badge ${conf || 'empty'}">${labels[conf] || src}</span>`;
+    }
+
+    function renderManyfoldPackages(packages) {
+      if (window.cc2Preview && window.cc2Preview.disposeAll) {
+        window.cc2Preview.disposeAll();
+      }
+      const container = document.getElementById('manyfold-packages-container');
+      if (!packages.length) {
+        container.innerHTML = '<div style="padding:16px; color:var(--muted);">No packages found.</div>';
+        return;
+      }
+      container.innerHTML = packages.map((pkg, pIdx) => {
+        packageTagsMap[pIdx] = [...(pkg.tags.value || [])];
+        const imgsHtml = (pkg.preview_images || []).map(src => `<img src="${src}" alt="preview" />`).join('');
+        const existingBanner = pkg.existing_manyfold_model_id
+          ? `<div style="background:rgba(0,188,212,0.14); border:1px solid var(--accent); padding:8px 12px; border-radius:8px; margin-bottom:12px; font-size:13px;">
+               📌 <strong>Existing Manyfold Model Detected</strong> (ID: <code>${escapeHtml(pkg.existing_manyfold_model_id)}</code>).
+               Uploading will attach the new <code>- CC2</code> file(s) and update metadata on that model.
+             </div>`
+          : '';
+        const filesHtml = (pkg.files || []).map((f, fIdx) => `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; padding:4px 0;">
+            <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer;">
+              <input type="checkbox" class="pkg-file-${pIdx}" value="${escapeHtml(f.path)}" ${f.selected ? 'checked' : ''} />
+              <span><strong>${escapeHtml(f.name)}</strong> <span style="color:var(--muted);">(${(f.size/1024/1024).toFixed(2)} MB)</span></span>
+            </label>
+            <button type="button" class="btn secondary" style="padding:2px 8px; font-size:11px;" onclick="window.cc2Preview && window.cc2Preview.previewByPackageFile(${pIdx}, ${fIdx})" title="Preview file">👁</button>
+          </div>
+        `).join('');
+
+        return `
+          <div class="card" id="pkg-card-${pIdx}" style="border-color:#34425a;">
+            <h2>
+              <span>Package #${pIdx + 1}: ${escapeHtml(pkg.title.value || 'Untitled Model')}</span>
+              <span id="pkg-status-${pIdx}"></span>
+            </h2>
+            ${existingBanner}
+            ${imgsHtml ? `<div class="preview-strip">${imgsHtml}</div>` : ''}
+            <input type="hidden" id="pkg-existing-${pIdx}" value="${escapeHtml(pkg.existing_manyfold_model_id || '')}" />
+            <div class="pkg-split">
+              <div>
+                <div class="form-grid">
+                  <div class="form-group">
+                    <label><span>Title * (Required)</span> ${badgeForConfidence(pkg.title.confidence, pkg.title.source)}</label>
+                    <input type="text" id="pkg-title-${pIdx}" value="${escapeHtml(pkg.title.value || '')}" required />
+                  </div>
+                  <div class="form-group">
+                    <label><span>Creator / Designer</span> ${badgeForConfidence(pkg.creator.confidence, pkg.creator.source)}</label>
+                    <input type="text" id="pkg-creator-${pIdx}" list="dl-creators" value="${escapeHtml(pkg.creator.value || '')}" placeholder="e.g. Fotis Mint, Hex3D, Bambu..." />
+                  </div>
+                  <div class="form-group">
+                    <label><span>Collection (Manyfold Dropdown)</span> ${badgeForConfidence(pkg.collection.confidence, pkg.collection.source)}</label>
+                    <select id="pkg-collection-sel-${pIdx}" onchange="onCollectionSelectChange(${pIdx}, this.value)">
+                      <option value="">-- None / Unassigned --</option>
+                      ${buildCollectionOptionsHtml(pkg.collection.value || '')}
+                      <option value="__NEW__">➕ Create New Collection...</option>
+                    </select>
+                    <input type="text" id="pkg-collection-new-${pIdx}" placeholder="Enter new collection name..." style="display:none; margin-top:6px;" />
+                  </div>
+                  <div class="form-group">
+                    <label><span>Tags (Live Manyfold Lookup + Custom)</span> ${badgeForConfidence(pkg.tags.confidence, pkg.tags.source)}</label>
+                    <div class="tag-editor" id="pkg-tag-editor-${pIdx}">
+                      <div id="pkg-tag-chips-${pIdx}" style="display:contents;"></div>
+                      <input type="text" class="tag-search-input" id="pkg-tag-input-${pIdx}"
+                        placeholder="Search Manyfold tags or type new + Enter..."
+                        onfocus="openTagDropdown(${pIdx})"
+                        oninput="filterTagDropdown(${pIdx}, this.value)"
+                        onkeydown="onTagInputKeydown(event, ${pIdx})" />
+                      <div class="tag-dropdown" id="pkg-tag-dd-${pIdx}"></div>
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label><span>SPDX License</span> ${badgeForConfidence(pkg.license.confidence, pkg.license.source)}</label>
+                    <input type="text" id="pkg-license-${pIdx}" list="dl-licenses" value="${escapeHtml(pkg.license.value || '')}" placeholder="CC-BY-NC-SA-4.0, CC-BY-4.0, MIT..." />
+                  </div>
+                  <div class="form-group">
+                    <label><span>Source URL (MakerWorld / Printables)</span> ${badgeForConfidence(pkg.source_url.confidence, pkg.source_url.source)}</label>
+                    <input type="text" id="pkg-url-${pIdx}" value="${escapeHtml(pkg.source_url.value || '')}" placeholder="https://makerworld.com/..." />
+                  </div>
+                  <div class="form-group full">
+                    <label><span>Description & Print Notes</span> ${badgeForConfidence(pkg.description.confidence, pkg.description.source)}</label>
+                    <textarea id="pkg-desc-${pIdx}">${escapeHtml(pkg.description.value || '')}</textarea>
+                  </div>
+                  <div class="form-group full">
+                    <label style="justify-content:flex-start; gap:8px; color:var(--text);">
+                      <input type="checkbox" id="pkg-sens-${pIdx}" ${pkg.sensitive ? 'checked' : ''} />
+                      Mark as Sensitive (NSFW)
+                    </label>
+                  </div>
+                  <div class="form-group full" style="background:#111620; padding:10px 12px; border-radius:8px; border:1px solid var(--border);">
+                    <div style="font-size:12px; color:var(--muted); margin-bottom:4px;">Files to Upload to Manyfold Package:</div>
+                    ${filesHtml}
+                  </div>
+                </div>
+                <div style="margin-top:14px; display:flex; justify-content:flex-end; gap:10px;">
+                  <button class="btn" id="btn-upload-pkg-${pIdx}" onclick="uploadPackageToManyfold(${pIdx})">🚀 Confirm & Upload to Manyfold</button>
+                </div>
+              </div>
+              <div class="preview-pane">
+                <div class="preview-toolbar">
+                  <span id="pkg-preview-label-${pIdx}" style="font-size:12px; font-weight:600; color:var(--accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:210px;">Preview Window</span>
+                  <div style="display:flex; gap:5px;">
+                    <button type="button" class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="window.cc2Preview && window.cc2Preview.resetView(${pIdx})" title="Reset camera">Reset</button>
+                    <button type="button" class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="window.cc2Preview && window.cc2Preview.toggleWireframe(${pIdx})" title="Toggle wireframe">Wire</button>
+                    <button type="button" class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="window.cc2Preview && window.cc2Preview.toggleSpin(${pIdx})" title="Toggle auto-rotate">Spin</button>
+                  </div>
+                </div>
+                <div class="preview-stage" id="pkg-preview-stage-${pIdx}">
+                  <span style="font-size:12px; color:var(--muted);">Loading preview...</span>
+                </div>
+                <div style="font-size:11px; color:var(--muted); margin-top:8px;">Package Files (click to inspect 3D / Image / README):</div>
+                <div class="preview-file-list" id="pkg-preview-files-${pIdx}">
+                  <div style="padding:10px; font-size:12px; color:var(--muted);">Scanning files...</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      packages.forEach((pkg, pIdx) => {
+        renderTagChips(pIdx);
+        if (window.cc2Preview && window.cc2Preview.initPackagePreview) {
+          window.cc2Preview.initPackagePreview(pIdx, pkg.files || [], pkg.preview_images || []);
+        }
+      });
+    }
+
+    function renderTagChips(pIdx) {
+      const chipsEl = document.getElementById(`pkg-tag-chips-${pIdx}`);
+      if (!chipsEl) return;
+      const list = packageTagsMap[pIdx] || [];
+      chipsEl.innerHTML = list.map((t, tIdx) => `
+        <span class="tag-chip">
+          <span>${escapeHtml(t)}</span>
+          <button type="button" onclick="removePackageTag(${pIdx}, ${tIdx})" title="Remove tag">×</button>
+        </span>
+      `).join('');
+    }
+
+    function addPackageTag(pIdx, tagVal) {
+      const clean = (tagVal || '').trim();
+      if (!clean) return;
+      const list = packageTagsMap[pIdx] || [];
+      if (!list.some(x => x.toLowerCase() === clean.toLowerCase())) {
+        list.push(clean);
+        packageTagsMap[pIdx] = list;
+        renderTagChips(pIdx);
+      }
+      const inp = document.getElementById(`pkg-tag-input-${pIdx}`);
+      if (inp) inp.value = '';
+      filterTagDropdown(pIdx, '');
+    }
+
+    function removePackageTag(pIdx, tIdx) {
+      const list = packageTagsMap[pIdx] || [];
+      list.splice(tIdx, 1);
+      packageTagsMap[pIdx] = list;
+      renderTagChips(pIdx);
+    }
+
+    function openTagDropdown(pIdx) {
+      const inp = document.getElementById(`pkg-tag-input-${pIdx}`);
+      filterTagDropdown(pIdx, inp ? inp.value : '');
+      const dd = document.getElementById(`pkg-tag-dd-${pIdx}`);
+      if (dd) dd.classList.add('open');
+    }
+
+    async function filterTagDropdown(pIdx, query) {
+      const dd = document.getElementById(`pkg-tag-dd-${pIdx}`);
+      if (!dd) return;
+      const q = (query || '').trim();
+      const qLow = q.toLowerCase();
+      const current = new Set((packageTagsMap[pIdx] || []).map(x => x.toLowerCase()));
+
+      // Tag this lookup: if the user keeps typing, an older (slower) response must not overwrite a newer one
+      const seq = (tagLookupSeq[pIdx] = (tagLookupSeq[pIdx] || 0) + 1);
+
+      // Live lookup from Manyfold tags API if typing, or use cached list
+      let pool = manyfoldTags;
+      if (q.length >= 1) {
+        try {
+          const res = await fetch('/api/manyfold/tags?q=' + encodeURIComponent(q));
+          if (res.ok) {
+            const d = await res.json();
+            if (seq !== tagLookupSeq[pIdx]) return;
+            pool = d.tags || pool;
+          }
+        } catch (e) {}
+      }
+      if (seq !== tagLookupSeq[pIdx]) return;
+
+      const matches = (pool || [])
+        .filter(t => !current.has(t.name.toLowerCase()) && (!qLow || t.name.toLowerCase().includes(qLow)))
+        .slice(0, 35);
+
+      let html = '';
+      const options = [];
+      if (q && !matches.some(m => m.name.toLowerCase() === qLow) && !current.has(qLow)) {
+        options.push(q);
+        html += `<div class="tag-option" data-tag-option-index="${options.length - 1}">
+          <span>➕ Add new tag: <strong>${escapeHtml(q)}</strong></span>
+          <span style="font-size:11px; color:var(--accent);">New</span>
+        </div>`;
+      }
+      html += matches.map(t => {
+        const optionIndex = options.length;
+        options.push(t.name);
+        return `<div class="tag-option" data-tag-option-index="${optionIndex}">
+          <span>🏷️ ${escapeHtml(t.name)}</span>
+          <span style="font-size:11px; color:var(--muted);">${t.count} model${t.count === 1 ? '' : 's'}</span>
+        </div>`;
+      }).join('');
+
+      if (!html) {
+        html = '<div style="padding:8px 10px; font-size:12px; color:var(--muted);">No matching tags. Type a tag and press Enter.</div>';
+      }
+      // Option values stay in JS-owned state and are bound here, never interpolated into handler attributes
+      tagOptionsByPackage[pIdx] = options;
+      dd.innerHTML = html;
+      dd.querySelectorAll('[data-tag-option-index]').forEach(el => {
+        el.addEventListener('mousedown', event => {
+          event.preventDefault();
+          const optionIndex = Number(el.getAttribute('data-tag-option-index'));
+          const tagValue = (tagOptionsByPackage[pIdx] || [])[optionIndex];
+          if (tagValue !== undefined) addPackageTag(pIdx, tagValue);
+        });
+      });
+      dd.classList.add('open');
+    }
+
+    function onTagInputKeydown(e, pIdx) {
+      if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        addPackageTag(pIdx, e.target.value.replace(/,/g, ''));
+      } else if (e.key === 'Backspace' && !e.target.value) {
+        const list = packageTagsMap[pIdx] || [];
+        if (list.length > 0) {
+          list.pop();
+          renderTagChips(pIdx);
+        }
+      }
+    }
+
+    document.addEventListener('click', e => {
+      document.querySelectorAll('.tag-dropdown.open').forEach(dd => {
+        if (!dd.parentElement.contains(e.target)) {
+          dd.classList.remove('open');
+        }
+      });
+    });
+
+    function buildCollectionOptionsHtml(selectedVal) {
+      const selLow = (selectedVal || '').trim().toLowerCase();
+      let matched = false;
+      const opts = (manyfoldCollections || []).map(c => {
+        const isSel = c.name.toLowerCase() === selLow;
+        if (isSel) matched = true;
+        return `<option value="${escapeHtml(c.name)}" ${isSel ? 'selected' : ''}>${escapeHtml(c.name)}</option>`;
+      });
+      if (selectedVal && !matched) {
+        opts.unshift(`<option value="${escapeHtml(selectedVal)}" selected>${escapeHtml(selectedVal)} (Suggested / New)</option>`);
+      }
+      return opts.join('');
+    }
+
+    function onCollectionSelectChange(pIdx, val) {
+      const newInp = document.getElementById(`pkg-collection-new-${pIdx}`);
+      if (val === '__NEW__') {
+        newInp.style.display = 'block';
+        newInp.focus();
+      } else {
+        newInp.style.display = 'none';
+        newInp.value = '';
+      }
+    }
+
+    async function uploadPackageToManyfold(pIdx) {
+      const title = document.getElementById(`pkg-title-${pIdx}`).value.trim();
+      if (!title) {
+        alert("Title is required before uploading to Manyfold.");
+        return;
+      }
+      const selCol = document.getElementById(`pkg-collection-sel-${pIdx}`).value;
+      const collectionVal = selCol === '__NEW__'
+        ? document.getElementById(`pkg-collection-new-${pIdx}`).value.trim()
+        : selCol.trim();
+      const files = [];
+      document.querySelectorAll(`.pkg-file-${pIdx}`).forEach(chk => {
+        if (chk.checked) files.push(chk.value);
+      });
+      const btn = document.getElementById(`btn-upload-pkg-${pIdx}`);
+      const statusEl = document.getElementById(`pkg-status-${pIdx}`);
+      btn.disabled = true;
+      statusEl.innerHTML = '<span class="badge warn">Uploading via Tus + REST API...</span>';
+
+      const payload = {
+        title,
+        existing_model_id: document.getElementById(`pkg-existing-${pIdx}`).value.trim(),
+        creator: document.getElementById(`pkg-creator-${pIdx}`).value.trim(),
+        collection: collectionVal,
+        tags: packageTagsMap[pIdx] || [],
+        license: document.getElementById(`pkg-license-${pIdx}`).value.trim(),
+        source_url: document.getElementById(`pkg-url-${pIdx}`).value.trim(),
+        description: document.getElementById(`pkg-desc-${pIdx}`).value.trim(),
+        sensitive: document.getElementById(`pkg-sens-${pIdx}`).checked,
+        file_paths: files
+      };
+
+      const res = await fetch('/api/manyfold/upload', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        statusEl.innerHTML = `<span class="badge failed">Error: ${escapeHtml(err.detail || 'Upload failed')}</span>`;
+        btn.disabled = false;
+        return;
+      }
+      const d = await res.json();
+      statusEl.innerHTML = `<a class="btn" href="${escapeHtml(d.model_url)}" target="_blank">✅ Uploaded! View in Manyfold ↗</a> <span style="font-size:12px; color:var(--muted); margin-left:6px;">(Cleared from App)</span>`;
+      refreshStatus();
+      loadJobs();
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    refreshStatus();
+    browseServer('');
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from '/static/vendor/three/OrbitControls.js';
+    import { STLLoader } from '/static/vendor/three/STLLoader.js';
+    import { OBJLoader } from '/static/vendor/three/OBJLoader.js';
+    import { ThreeMFLoader } from '/static/vendor/three/3MFLoader.js';
+
+    const AUTO_3D_MAX_BYTES = 50 * 1024 * 1024;
+    const pkgStates = new Map();
+
+    function fmtMB(bytes) {
+      const mb = (bytes || 0) / (1024 * 1024);
+      return mb >= 0.01 ? `${mb.toFixed(2)} MB` : `${Math.max(1, Math.round((bytes || 0) / 1024))} KB`;
+    }
+
+    function iconForKind(kind) {
+      if (kind === '3d') return '🧊';
+      if (kind === 'image') return '🖼️';
+      if (kind === 'text') return '📄';
+      return '📎';
+    }
+
+    function disposeViewer(st) {
+      if (!st) return;
+      if (st.rafId) {
+        cancelAnimationFrame(st.rafId);
+        st.rafId = 0;
+      }
+      if (st.resizeObserver) {
+        st.resizeObserver.disconnect();
+        st.resizeObserver = null;
+      }
+      if (st.controls) {
+        st.controls.dispose();
+        st.controls = null;
+      }
+      if (st.scene) {
+        st.scene.traverse((obj) => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) {
+            if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+            else obj.material.dispose();
+          }
+        });
+        st.scene = null;
+      }
+      if (st.renderer) {
+        st.renderer.dispose();
+        st.renderer = null;
+      }
+    }
+
+    function disposeAll() {
+      for (const st of pkgStates.values()) {
+        disposeViewer(st);
+      }
+      pkgStates.clear();
+    }
+
+    function countTriangles(root) {
+      let tris = 0;
+      root.traverse((obj) => {
+        if (obj.isMesh && obj.geometry) {
+          const pos = obj.geometry.attributes?.position;
+          if (pos) {
+            tris += obj.geometry.index ? (obj.geometry.index.count / 3) : (pos.count / 3);
+          }
+        }
+      });
+      return tris;
+    }
+
+    function fitCameraToObject(st, root) {
+      root.rotation.x = -Math.PI / 2;
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      if (box.isEmpty()) return;
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      root.position.x -= center.x;
+      root.position.z -= center.z;
+      root.position.y -= box.min.y;
+      root.updateMatrixWorld(true);
+
+      const maxDim = Math.max(size.x, size.y, size.z, 1);
+      const dist = maxDim * 1.65;
+      st.defaultTarget = new THREE.Vector3(0, size.y * 0.45, 0);
+      st.defaultPos = new THREE.Vector3(dist * 0.85, dist * 0.72, dist * 0.95);
+      st.camera.near = Math.max(0.01, maxDim / 500);
+      st.camera.far = Math.max(2000, maxDim * 25);
+      st.camera.updateProjectionMatrix();
+      st.camera.position.copy(st.defaultPos);
+      st.controls.target.copy(st.defaultTarget);
+      st.controls.update();
+
+      if (st.grid) {
+        st.scene.remove(st.grid);
+      }
+      const gridSize = Math.max(20, Math.ceil(maxDim * 2.2));
+      st.grid = new THREE.GridHelper(gridSize, 16, 0x33425c, 0x1e2738);
+      st.scene.add(st.grid);
+    }
+
+    function render3DObject(pIdx, stageEl, root, wireframe = false) {
+      const st = pkgStates.get(pIdx);
+      if (!st) return;
+      disposeViewer(st);
+      stageEl.innerHTML = '';
+
+      const w = stageEl.clientWidth || 420;
+      const h = stageEl.clientHeight || 360;
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(w, h);
+      stageEl.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.autoRotate = Boolean(st.spin);
+      controls.autoRotateSpeed = 1.6;
+
+      scene.add(new THREE.HemisphereLight(0xeef6ff, 0x263248, 0.75));
+      const dir1 = new THREE.DirectionalLight(0xffffff, 1.25);
+      dir1.position.set(1.5, 2.5, 2.0);
+      scene.add(dir1);
+      const dir2 = new THREE.DirectionalLight(0x99ccff, 0.65);
+      dir2.position.set(-2.0, 1.0, -1.5);
+      scene.add(dir2);
+      const dir3 = new THREE.DirectionalLight(0xffffff, 0.35);
+      dir3.position.set(0, -1.5, 1.0);
+      scene.add(dir3);
+
+      const defaultMat = new THREE.MeshStandardMaterial({
+        color: 0x00bcd4,
+        roughness: 0.42,
+        metalness: 0.12,
+        side: THREE.DoubleSide,
+        wireframe,
+      });
+
+      const upgradeMaterial = (m) => {
+        if (!m || m.isMeshBasicMaterial) {
+          return defaultMat.clone();
+        }
+        // Preserve 3MF colors, but if a default material is pure black/uncolored, use cyan
+        const c = m.color ? m.color.getHex() : 0xffffff;
+        if (m.type === 'MeshPhongMaterial' || m.type === 'MeshLambertMaterial') {
+          return new THREE.MeshStandardMaterial({
+            color: c === 0x000000 ? 0x00bcd4 : c,
+            roughness: 0.45,
+            metalness: 0.1,
+            vertexColors: Boolean(m.vertexColors),
+            side: THREE.DoubleSide,
+            wireframe,
+          });
+        }
+        m.side = THREE.DoubleSide;
+        m.wireframe = wireframe;
+        return m;
+      };
+
+      root.traverse((obj) => {
+        if (obj.isMesh) {
+          if (obj.geometry && !obj.geometry.attributes.normal) {
+            obj.geometry.computeVertexNormals();
+          }
+          if (Array.isArray(obj.material)) {
+            obj.material = obj.material.map(upgradeMaterial);
+          } else {
+            obj.material = upgradeMaterial(obj.material);
+          }
+        }
+      });
+
+      scene.add(root);
+      st.renderer = renderer;
+      st.scene = scene;
+      st.camera = camera;
+      st.controls = controls;
+      st.modelRoot = root;
+      st.wireframe = wireframe;
+
+      fitCameraToObject(st, root);
+
+      const ro = new ResizeObserver(() => {
+        if (!st.renderer || !st.camera) return;
+        const nw = stageEl.clientWidth || 420;
+        const nh = stageEl.clientHeight || 360;
+        st.camera.aspect = nw / nh;
+        st.camera.updateProjectionMatrix();
+        st.renderer.setSize(nw, nh);
+      });
+      ro.observe(stageEl);
+      st.resizeObserver = ro;
+
+      const animate = () => {
+        if (!st.renderer || !st.scene || !st.camera) return;
+        st.rafId = requestAnimationFrame(animate);
+        st.controls.update();
+        st.renderer.render(st.scene, st.camera);
+      };
+      animate();
+    }
+
+    async function try3mfThumbnailFallback(pIdx, st, entryIdx, stageEl, entry) {
+      const thumbUrl = `/api/preview/thumbnail?path=${encodeURIComponent(entry.path)}&member=${encodeURIComponent(entry.member || '')}`;
+      try {
+        const res = await fetch(thumbUrl);
+        if (!isCurrentEntry(pIdx, st, entryIdx)) return false;  // superseded while loading
+        if (res.ok) {
+          stageEl.innerHTML = `
+            <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; width:100%; height:100%; padding:10px;">
+              <img src="${thumbUrl}" alt="3MF Plate Preview" style="max-height:90%;" />
+              <div style="font-size:11px; color:var(--muted); margin-top:6px;">3MF Embedded Plate Preview</div>
+            </div>`;
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    // True while `st` is still the live state for package `pIdx` and `entryIdx` is still the selected entry.
+    function isCurrentEntry(pIdx, st, entryIdx) {
+      return pkgStates.get(pIdx) === st && st.activeIdx === entryIdx;
+    }
+
+    async function previewEntry(pIdx, entryIdx, forceLarge = false) {
+      const st = pkgStates.get(pIdx);
+      if (!st || !st.entries[entryIdx]) return;
+      const entry = st.entries[entryIdx];
+      st.activeIdx = entryIdx;
+
+      const listEl = document.getElementById(`pkg-preview-files-${pIdx}`);
+      if (listEl) {
+        listEl.querySelectorAll('.preview-file-item').forEach((el, i) => {
+          el.classList.toggle('active', i === entryIdx);
+        });
+      }
+
+      const stageEl = document.getElementById(`pkg-preview-stage-${pIdx}`);
+      const labelEl = document.getElementById(`pkg-preview-label-${pIdx}`);
+      if (!stageEl) return;
+      if (labelEl) labelEl.textContent = entry.name;
+
+      disposeViewer(st);
+      const fileUrl = `/api/preview/file?path=${encodeURIComponent(entry.path)}&member=${encodeURIComponent(entry.member || '')}`;
+
+      if (entry.kind === 'image') {
+        stageEl.innerHTML = `<img src="${fileUrl}" alt="${escapeHtml(entry.name)}" />`;
+        return;
+      }
+
+      if (entry.kind === 'text') {
+        stageEl.innerHTML = '<span style="font-size:12px; color:var(--muted);">Loading text...</span>';
+        try {
+          const res = await fetch(fileUrl);
+          const txt = await res.text();
+          if (!isCurrentEntry(pIdx, st, entryIdx)) return;  // the user selected another entry while loading
+          stageEl.innerHTML = `<pre>${escapeHtml(txt.slice(0, 40000))}</pre>`;
+        } catch (err) {
+          if (!isCurrentEntry(pIdx, st, entryIdx)) return;
+          stageEl.innerHTML = `<span style="font-size:12px; color:var(--red);">Failed to load text: ${escapeHtml(err.message)}</span>`;
+        }
+        return;
+      }
+
+      if (entry.kind !== '3d') {
+        stageEl.innerHTML = `<div style="text-align:center; padding:16px; color:var(--muted); font-size:12px;">No inline preview for <code>${escapeHtml(entry.ext || 'file')}</code> (${fmtMB(entry.size)}).</div>`;
+        return;
+      }
+
+      if (!forceLarge && (entry.size || 0) > AUTO_3D_MAX_BYTES) {
+        stageEl.innerHTML = `
+          <div style="text-align:center; padding:18px;">
+            <div style="font-size:13px; margin-bottom:10px;">Large 3D file (${fmtMB(entry.size)})</div>
+            <button type="button" class="btn" onclick="window.cc2Preview.previewEntry(${pIdx}, ${entryIdx}, true)">Load 3D Preview</button>
+          </div>`;
+        return;
+      }
+
+      stageEl.innerHTML = '<span style="font-size:12px; color:var(--muted);">Loading 3D mesh...</span>';
+      try {
+        const res = await fetch(fileUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        let root = null;
+        if (entry.ext === '.stl') {
+          const buf = await res.arrayBuffer();
+          const geom = new STLLoader().parse(buf);
+          root = new THREE.Mesh(geom);
+        } else if (entry.ext === '.obj') {
+          const txt = await res.text();
+          root = new OBJLoader().parse(txt);
+        } else if (entry.ext === '.3mf') {
+          const buf = await res.arrayBuffer();
+          root = new ThreeMFLoader().parse(buf);
+        }
+
+        if (!isCurrentEntry(pIdx, st, entryIdx)) return;  // the user selected another entry while loading
+        if (!root || countTriangles(root) === 0) {
+          if (entry.ext === '.3mf' && await try3mfThumbnailFallback(pIdx, st, entryIdx, stageEl, entry)) {
+            return;
+          }
+          throw new Error('No 3D geometry found in file');
+        }
+        render3DObject(pIdx, stageEl, root, Boolean(st.wireframe));
+      } catch (err) {
+        if (!isCurrentEntry(pIdx, st, entryIdx)) return;
+        if (entry.ext === '.3mf') {
+          if (await try3mfThumbnailFallback(pIdx, st, entryIdx, stageEl, entry)) return;
+          if (!isCurrentEntry(pIdx, st, entryIdx)) return;
+        }
+        stageEl.innerHTML = `<div style="text-align:center; padding:16px; color:var(--red); font-size:12px;">3D Preview unavailable: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function initPackagePreview(pIdx, pkgFiles, previewImages) {
+      const st = { entries: [], activeIdx: -1, wireframe: false, spin: false, packageFilePaths: (pkgFiles || []).map(f => f.path) };
+      pkgStates.set(pIdx, st);
+
+      const allEntries = [];
+      for (const f of (pkgFiles || [])) {
+        try {
+          const res = await fetch(`/api/preview/entries?path=${encodeURIComponent(f.path)}`);
+          if (res.ok) {
+            const d = await res.json();
+            if (pkgStates.get(pIdx) !== st) return;  // packages were re-rendered; a newer init owns this slot
+            for (const e of (d.entries || [])) {
+              allEntries.push({
+                ...e,
+                displayName: d.is_archive ? `${f.name} ▸ ${e.name}` : e.name,
+              });
+            }
+          }
+        } catch (err) {}
+      }
+      if (pkgStates.get(pIdx) !== st) return;
+      st.entries = allEntries;
+
+      const listEl = document.getElementById(`pkg-preview-files-${pIdx}`);
+      if (listEl) {
+        if (!allEntries.length) {
+          listEl.innerHTML = '<div style="padding:10px; font-size:12px; color:var(--muted);">No previewable files found.</div>';
+        } else {
+          listEl.innerHTML = allEntries.map((e, idx) => `
+            <div class="preview-file-item" onclick="window.cc2Preview.previewEntry(${pIdx}, ${idx})">
+              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${iconForKind(e.kind)} ${escapeHtml(e.displayName)}</span>
+              <span style="color:var(--muted); flex-shrink:0;">${fmtMB(e.size)}</span>
+            </div>
+          `).join('');
+        }
+      }
+
+      // Auto-select first 3D model <= 50 MB, else first image, else first large 3D / text
+      let pickIdx = allEntries.findIndex(e => e.kind === '3d' && (e.size || 0) <= AUTO_3D_MAX_BYTES);
+      if (pickIdx < 0) pickIdx = allEntries.findIndex(e => e.kind === 'image');
+      if (pickIdx < 0) pickIdx = allEntries.findIndex(e => e.kind === '3d' || e.kind === 'text');
+
+      if (pickIdx >= 0) {
+        previewEntry(pIdx, pickIdx, false);
+      } else if (previewImages && previewImages.length) {
+        const stageEl = document.getElementById(`pkg-preview-stage-${pIdx}`);
+        if (stageEl) stageEl.innerHTML = `<img src="${previewImages[0]}" alt="Preview" />`;
+      } else {
+        const stageEl = document.getElementById(`pkg-preview-stage-${pIdx}`);
+        if (stageEl) stageEl.innerHTML = '<span style="font-size:12px; color:var(--muted);">No previewable files in package.</span>';
+      }
+    }
+
+    function previewByPackageFile(pIdx, fIdx) {
+      const st = pkgStates.get(pIdx);
+      if (!st) return;
+      const filePath = (st.packageFilePaths || [])[fIdx];
+      if (filePath) previewByPath(pIdx, filePath);
+    }
+
+    function previewByPath(pIdx, filePath) {
+      const st = pkgStates.get(pIdx);
+      if (!st) return;
+      const idx = st.entries.findIndex(e => e.path === filePath && (e.kind === '3d' || !e.member));
+      if (idx >= 0) {
+        previewEntry(pIdx, idx, true);
+      } else {
+        const anyIdx = st.entries.findIndex(e => e.path === filePath);
+        if (anyIdx >= 0) previewEntry(pIdx, anyIdx, true);
+      }
+    }
+
+    function resetView(pIdx) {
+      const st = pkgStates.get(pIdx);
+      if (!st || !st.camera || !st.controls || !st.defaultPos) return;
+      st.camera.position.copy(st.defaultPos);
+      st.controls.target.copy(st.defaultTarget);
+      st.controls.update();
+    }
+
+    function toggleWireframe(pIdx) {
+      const st = pkgStates.get(pIdx);
+      if (!st || !st.modelRoot) return;
+      st.wireframe = !st.wireframe;
+      st.modelRoot.traverse((obj) => {
+        if (obj.isMesh && obj.material) {
+          if (Array.isArray(obj.material)) obj.material.forEach(m => { if (m) m.wireframe = st.wireframe; });
+          else obj.material.wireframe = st.wireframe;
+        }
+      });
+    }
+
+    function toggleSpin(pIdx) {
+      const st = pkgStates.get(pIdx);
+      if (!st) return;
+      st.spin = !st.spin;
+      if (st.controls) st.controls.autoRotate = st.spin;
+    }
+
+    window.cc2Preview = {
+      initPackagePreview,
+      previewEntry,
+      previewByPath,
+      previewByPackageFile,
+      resetView,
+      toggleWireframe,
+      toggleSpin,
+      disposeAll,
+    };
+  </script>
+</body>
+</html>

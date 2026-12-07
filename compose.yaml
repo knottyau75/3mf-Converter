@@ -1,0 +1,31 @@
+services:
+  cc2-converter:
+    build: .
+    image: cc2-converter:latest
+    container_name: cc2-converter
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${PORT:-8090}:8090"
+    env_file:
+      - .env
+    environment:
+      - TZ=${TZ:-UTC}
+      - DATA_DIR=/app/data
+      - ALLOWED_ROOTS=${ALLOWED_ROOTS:-/data/models:/libraries}
+      - UPLOADS_CONVERTED_DIR=${UPLOADS_CONVERTED_DIR:-/data/models/converted/uploads}
+      - MANYFOLD_URL=${MANYFOLD_URL:-http://localhost:3214}
+      - MANYFOLD_PUBLIC_URL=${MANYFOLD_PUBLIC_URL:-http://localhost:3214}
+      - MANYFOLD_LIBRARIES_MOUNT=/libraries
+      - MANYFOLD_DB_PATH=/manyfold-config/manyfold.sqlite3
+      - OLLAMA_URL=${OLLAMA_URL:-http://localhost:11434}
+      - OPENWEBUI_URL=${OPENWEBUI_URL:-http://localhost:8080}
+      - OLLAMA_TEXT_MODEL=${OLLAMA_TEXT_MODEL:-qwen2.5-coder:14b}
+      - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-qwen2.5vl:7b}
+      - AI_VISION_ENABLED=${AI_VISION_ENABLED:-0}
+      - WORKERS=${WORKERS:-4}
+    volumes:
+      - ${MODELS_HOST_DIR:-./models}:${MODELS_CONTAINER_DIR:-/data/models}
+      - ${MANYFOLD_LIBRARIES_HOST_DIR:-./manyfold-libraries}:/libraries
+      - ${MANYFOLD_CONFIG_HOST_DIR:-./manyfold-config}:/manyfold-config:ro
+      - ./data:/app/data

@@ -1,0 +1,796 @@
+"""FastAPI application for CC2 3MF Converter & Manyfold Uploader."""
+
+import asyncio
+import base64
+from datetime import datetime
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+from typing import Any
+import uuid
+import zipfile
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
+
+from cc2conv.config import settings
+from cc2conv.ingest.discover import ARCHIVE_EXTS, PROCESSABLE_EXTS, discover_targets
+from cc2conv.jobs.store import job_store
+from cc2conv.manyfold.client import ManyfoldClient
+from cc2conv.metadata.ai import (
+    check_ai_server_status,
+    enrich_metadata_with_ai,
+    login_openwebui_and_save_token,
+    save_ai_runtime_config,
+)
+from cc2conv.metadata.extract import (
+    IMAGE_EXTS,
+    PackageMetadata,
+    _clean_readme_text,
+    _decode_text_smart,
+    extract_package_metadata,
+)
+
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+app = FastAPI(title="Elegoo CC2 3MF Converter & Manyfold Sync", version="1.0.0")
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+mf_client = ManyfoldClient()
+
+
+class ServerConvertRequest(BaseModel):
+    path: str
+    recursive: bool = True
+    force: bool = False
+    dry_run: bool = False
+    selected_sources: list[str] | None = None
+
+
+class ManyfoldPrepareRequest(BaseModel):
+    paths: list[str]
+    use_ai: bool = True
+    use_ai_images: bool | None = None  # None -> follow the AI_VISION_ENABLED deployment default
+
+
+class ManyfoldUploadRequest(BaseModel):
+    title: str
+    existing_model_id: str = ""
+    creator: str = ""
+    collection: str = ""
+    tags: list[str] = []
+    license: str = ""
+    source_url: str = ""
+    description: str = ""
+    sensitive: bool = False
+    file_paths: list[str]
+
+
+class AIConfigRequest(BaseModel):
+    ollama_url: str | None = None
+    openwebui_url: str | None = None
+    api_key: str | None = None
+    email: str | None = None
+    password: str | None = None
+    text_model: str | None = None
+    vision_model: str | None = None
+
+
+class AppConfigRequest(BaseModel):
+    manyfold_url: str | None = None
+    manyfold_public_url: str | None = None
+    manyfold_client_id: str | None = None
+    manyfold_client_secret: str | None = None
+    manyfold_libraries_mount: str | None = None
+    manyfold_db_path: str | None = None
+    ollama_url: str | None = None
+    openwebui_url: str | None = None
+    openwebui_api_key: str | None = None
+    email: str | None = None
+    password: str | None = None
+    ollama_text_model: str | None = None
+    ollama_vision_model: str | None = None
+    ai_vision_enabled: bool | None = None
+    allowed_roots: str | None = None
+    uploads_converted_dir: str | None = None
+    workers: int | None = None
+
+
+@app.get("/healthz")
+async def healthz() -> dict[str, Any]:
+    return {"status": "ok", "service": "cc2-converter", "version": "1.0.0"}
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request) -> HTMLResponse:
+    roots = await run_in_threadpool(_describe_roots)
+    return templates.TemplateResponse(
+        request,
+        "index.html",
+        {
+            "allowed_roots": roots,
+            "manyfold_public_url": settings.effective_manyfold_public_url(),
+            "ai_vision_enabled": settings.ai_vision_enabled,
+        },
+    )
+
+
+@app.get("/api/status")
+async def api_status() -> dict[str, Any]:
+    mf_stat = await mf_client.check_connection()
+    ai_stat = await check_ai_server_status()
+    roots = await run_in_threadpool(_describe_roots)
+    return {
+        "manyfold": mf_stat,
+        "ai_server": ai_stat,
+        "allowed_roots": roots,
+        "workers": settings.workers,
+    }
+
+
+@app.get("/api/fs/list")
+def api_fs_list(path: str = Query("")) -> dict[str, Any]:
+    """Browse directories and 3MF/ZIP files within the allow-listed roots."""
+    if not path:
+        return {
+            "current": "",
+            "parent": "",
+            "entries": [
+                {"name": r.name or str(r), "path": str(r), "is_dir": True, "size": 0}
+                for r in settings.allowed_roots
+                if r.exists()
+            ],
+        }
+
+    target = Path(path)
+    if not settings.is_path_allowed(target):
+        raise HTTPException(status_code=403, detail=f"Path is outside allow-listed roots: {path}")
+    if not target.exists():
+        raise HTTPException(status_code=404, detail=f"Path not found: {path}")
+
+    parent_str = ""
+    if settings.is_path_allowed(target.parent) and target.parent != target:
+        parent_str = str(target.parent)
+
+    entries: list[dict[str, Any]] = []
+    if target.is_dir():
+        for child in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+            if child.name.startswith("."):
+                continue
+            if child.is_dir():
+                entries.append({"name": child.name, "path": str(child), "is_dir": True, "size": 0})
+            elif child.suffix.lower() in PROCESSABLE_EXTS:
+                entries.append(
+                    {
+                        "name": child.name,
+                        "path": str(child),
+                        "is_dir": False,
+                        "size": child.stat().st_size,
+                        "is_cc2": child.name.lower().endswith(" - cc2.3mf") or child.name.lower().endswith(" - cc2.zip"),
+                    }
+                )
+    return {"current": str(target), "parent": parent_str, "entries": entries}
+
+
+@app.post("/api/convert/scan")
+def api_convert_scan(req: ServerConvertRequest) -> dict[str, Any]:
+    target = Path(req.path)
+    if not settings.is_path_allowed(target):
+        raise HTTPException(status_code=403, detail=f"Path is outside allow-listed roots: {req.path}")
+    if not target.exists():
+        raise HTTPException(status_code=404, detail=f"Path does not exist: {req.path}")
+
+    items = discover_targets(target, recursive=req.recursive, force=req.force)
+    return {
+        "target": str(target),
+        "total": len(items),
+        "to_convert": sum(1 for i in items if i["action"] == "convert"),
+        "to_skip": sum(1 for i in items if i["action"] == "skip"),
+        "items": items,
+    }
+
+
+@app.post("/api/convert/server")
+def api_convert_server(req: ServerConvertRequest) -> dict[str, Any]:
+    target = Path(req.path)
+    if not settings.is_path_allowed(target):
+        raise HTTPException(status_code=403, detail=f"Path is outside allow-listed roots: {req.path}")
+    if not target.exists():
+        raise HTTPException(status_code=404, detail=f"Path does not exist: {req.path}")
+
+    if req.selected_sources:
+        targets: list[Path] = []
+        for s in req.selected_sources:
+            sp = Path(s)
+            if not settings.is_path_allowed(sp):
+                raise HTTPException(status_code=403, detail=f"Selected path outside allow-list: {s}")
+            if sp.exists():
+                targets.append(sp)
+    else:
+        items = discover_targets(target, recursive=req.recursive, force=req.force)
+        targets = [Path(i["source"]) for i in items]
+
+    job_id = job_store.submit_batch(
+        title=f"Server: {target.name}",
+        source_type="server",
+        targets=targets,
+        force=req.force,
+    )
+    return {"job_id": job_id, "total_items": len(targets)}
+
+
+@app.post("/api/convert/upload")
+def api_convert_upload(
+    files: list[UploadFile] = File(...),
+    relative_paths: str = Form("[]"),
+    force: bool = Form(True),
+) -> dict[str, Any]:
+    """
+    Accepts single or multiple uploaded files / drag-and-dropped folder / ZIPs from the browser,
+    stages them under `/data/3d-printing/converted/uploads/<YYYY-MM-DD>/<batch_id>/`,
+    and runs conversion in-place so `<name> - CC2.3mf` and companion images/readmes are preserved for
+    both browser download and Manyfold upload.
+    """
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    # Millisecond timestamps alone can collide for simultaneous uploads; the random suffix cannot
+    batch_id = f"{datetime.now().strftime('%H%M%S_%f')}_{uuid.uuid4().hex[:8]}"
+    base_dir = settings.uploads_converted_dir / date_str / f"batch_{batch_id}"
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        rel_list = json.loads(relative_paths)
+    except Exception:
+        rel_list = []
+
+    saved_targets: list[Path] = []
+    try:
+        for idx, uf in enumerate(files):
+            rel = rel_list[idx] if idx < len(rel_list) and rel_list[idx] else (uf.filename or f"file_{idx}.3mf")
+            # Sanitize relative path
+            clean_parts = [p for p in Path(rel).parts if p not in ("", ".", "..", "/", "\\") and ":" not in p]
+            if not clean_parts:
+                clean_parts = [f"upload_{idx}.3mf"]
+            dest = base_dir.joinpath(*clean_parts)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with open(dest, "wb") as out_f:
+                shutil.copyfileobj(uf.file, out_f)
+            if dest.suffix.lower() in PROCESSABLE_EXTS:
+                saved_targets.append(dest)
+    except Exception:
+        # A failed staging attempt must not leave an orphan batch folder that no job row references
+        shutil.rmtree(base_dir, ignore_errors=True)
+        raise
+
+    if not saved_targets:
+        shutil.rmtree(base_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail="No .3mf, .stl, .obj, .zip, .rar, or .7z files found in upload.")
+
+    title_label = saved_targets[0].name if len(saved_targets) == 1 else f"Upload ({len(saved_targets)} files)"
+    job_id = job_store.submit_batch(
+        title=title_label,
+        source_type="upload",
+        targets=saved_targets,
+        force=force,
+    )
+    return {"job_id": job_id, "batch_dir": str(base_dir), "total_items": len(saved_targets)}
+
+
+@app.get("/api/jobs")
+def api_list_jobs() -> dict[str, Any]:
+    return {"jobs": job_store.list_jobs(limit=30)}
+
+
+@app.get("/api/jobs/{job_id}")
+def api_get_job(job_id: str) -> dict[str, Any]:
+    job = job_store.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@app.delete("/api/jobs/{job_id}")
+def api_delete_job(job_id: str) -> dict[str, Any]:
+    res = job_store.delete_job(job_id)
+    if not res.get("deleted"):
+        raise HTTPException(status_code=400, detail=res.get("reason", "Could not delete job"))
+    return res
+
+
+@app.delete("/api/jobs")
+def api_clear_jobs() -> dict[str, Any]:
+    return job_store.clear_completed_jobs()
+
+
+_PREVIEW_3D_EXTS = {".stl", ".obj", ".3mf"}
+_PREVIEW_TEXT_EXTS = {".txt", ".md", ".json", ".nfo"}
+_PREVIEW_MAX_BYTES = 200 * 1024 * 1024
+
+
+def _describe_roots() -> list[dict[str, Any]]:
+    """Describe each allow-listed root. Calls `exists()`, so run it off the event loop."""
+    return [{"path": str(r), "name": r.name or str(r), "exists": r.exists()} for r in settings.allowed_roots]
+
+
+def _is_path_permitted(target: Path) -> bool:
+    """True if `target` lies inside an allow-listed root or inside the staged browser-upload directory."""
+    if settings.is_path_allowed(target):
+        return True
+    try:
+        resolved = target.resolve()
+        uploads_root = settings.uploads_converted_dir.resolve()
+    except Exception:
+        return False
+    return resolved == uploads_root or uploads_root in resolved.parents
+
+
+def _resolve_allowed_file(raw_path: str) -> Path:
+    """Resolve a file path and ensure it lies within allow-listed roots or staged uploads."""
+    clean_p = raw_path.split("::")[0]
+    p = Path(clean_p)
+    if not _is_path_permitted(p):
+        raise HTTPException(status_code=403, detail="Access denied to path")
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    return p
+
+
+def _classify_preview_kind(ext: str) -> str:
+    low = ext.lower()
+    if low in _PREVIEW_3D_EXTS:
+        return "3d"
+    if low in IMAGE_EXTS:
+        return "image"
+    if low in _PREVIEW_TEXT_EXTS:
+        return "text"
+    return "other"
+
+
+def _read_zip_member_bytes(zip_path: Path, member: str) -> bytes:
+    """Safely read a member from a .zip file with zip-slip and size guards."""
+    clean = member.replace("\\", "/").lstrip("/")
+    if not clean or ".." in Path(clean).parts:
+        raise HTTPException(status_code=400, detail="Invalid archive member path")
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            info = next(
+                (i for i in zf.infolist() if not i.is_dir() and i.filename.replace("\\", "/").lstrip("/") == clean),
+                None,
+            )
+            if info is None:
+                raise HTTPException(status_code=404, detail="Archive member not found")
+            if info.file_size > _PREVIEW_MAX_BYTES:
+                raise HTTPException(status_code=413, detail="Archive member too large to preview")
+            return zf.read(info.filename)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to read archive member: {exc}") from exc
+
+
+@app.get("/api/download")
+def api_download_file(path: str = Query(...)):
+    """Download a single converted `- CC2.3mf` or `- CC2.zip` file."""
+    p = _resolve_allowed_file(path)
+    return FileResponse(p, filename=p.name, media_type="application/octet-stream")
+
+
+@app.get("/api/preview/entries")
+def api_preview_entries(path: str = Query(...)) -> dict[str, Any]:
+    """List previewable entries for a loose file or inside a .zip archive."""
+    p = _resolve_allowed_file(path)
+    if p.suffix.lower() != ".zip":
+        ext = p.suffix.lower()
+        return {
+            "path": str(p),
+            "is_archive": False,
+            "entries": [
+                {
+                    "path": str(p),
+                    "member": "",
+                    "name": p.name,
+                    "ext": ext,
+                    "size": p.stat().st_size,
+                    "kind": _classify_preview_kind(ext),
+                }
+            ],
+        }
+
+    entries: list[dict[str, Any]] = []
+    try:
+        with zipfile.ZipFile(p, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                norm = info.filename.replace("\\", "/").lstrip("/")
+                if not norm or norm.startswith("__MACOSX/") or ".." in Path(norm).parts:
+                    continue
+                ext = Path(norm).suffix.lower()
+                entries.append(
+                    {
+                        "path": str(p),
+                        "member": norm,
+                        "name": norm,
+                        "ext": ext,
+                        "size": info.file_size,
+                        "kind": _classify_preview_kind(ext),
+                    }
+                )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to list archive: {exc}") from exc
+
+    entries.sort(key=lambda e: ({"3d": 0, "image": 1, "text": 2}.get(e["kind"], 3), e["name"].lower()))
+    return {"path": str(p), "is_archive": True, "entries": entries}
+
+
+@app.get("/api/preview/file")
+def api_preview_file(path: str = Query(...), member: str = Query("")):
+    """Stream a loose file or a member inside a .zip archive for browser preview."""
+    p = _resolve_allowed_file(path)
+    mime_map = {
+        ".stl": "model/stl",
+        ".obj": "text/plain; charset=utf-8",
+        ".3mf": "model/3mf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+        ".txt": "text/plain; charset=utf-8",
+        ".md": "text/plain; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".nfo": "text/plain; charset=utf-8",
+    }
+    if member:
+        if p.suffix.lower() != ".zip":
+            raise HTTPException(status_code=400, detail="Archive member requested for non-zip file")
+        data = _read_zip_member_bytes(p, member)
+        ext = Path(member).suffix.lower()
+        if ext in (".txt", ".md", ".nfo"):
+            return Response(content=_clean_readme_text(_decode_text_smart(data)), media_type="text/plain; charset=utf-8")
+        return Response(content=data, media_type=mime_map.get(ext, "application/octet-stream"))
+
+    if p.stat().st_size > _PREVIEW_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="File too large to preview")
+    ext = p.suffix.lower()
+    if ext in (".txt", ".md", ".nfo"):
+        return Response(content=_clean_readme_text(_decode_text_smart(p.read_bytes())), media_type="text/plain; charset=utf-8")
+    return FileResponse(p, media_type=mime_map.get(ext, "application/octet-stream"))
+
+
+@app.get("/api/preview/thumbnail")
+def api_preview_thumbnail(path: str = Query(...), member: str = Query("")):
+    """Extract Metadata/plate_1.png or thumbnail.png from a .3mf (loose or inside a .zip)."""
+    p = _resolve_allowed_file(path)
+    try:
+        # Loose files are opened in place; only a member inside a .zip has to be materialised first
+        zf_ctx = zipfile.ZipFile(io.BytesIO(_read_zip_member_bytes(p, member)), "r") if member else zipfile.ZipFile(p, "r")
+        with zf_ctx as zf:
+            for tn in ("Metadata/plate_1.png", "Metadata/thumbnail.png", "Metadata/plate_1_small.png"):
+                if tn in zf.namelist():
+                    return Response(content=zf.read(tn), media_type="image/png")
+    except Exception:
+        pass
+    raise HTTPException(status_code=404, detail="No embedded thumbnail found in 3MF")
+
+
+def _unlink_quietly(path: str) -> None:
+    try:
+        Path(path).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _build_job_zip(job: dict[str, Any], job_id: str) -> Path:
+    """Write a job's converted outputs to a temp ZIP file instead of holding the whole bundle in RAM."""
+    fd, tmp_name = tempfile.mkstemp(prefix=f"cc2_{job_id}_", suffix=".zip")
+    tmp_path = Path(tmp_name)
+    os.close(fd)
+    try:
+        added: set[str] = set()
+        with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for rep in job.get("reports", []):
+                out_str = (rep.get("output_file") or "").split("::")[0]
+                if not out_str or out_str in added:
+                    continue
+                out_p = Path(out_str)
+                if out_p.exists() and out_p.is_file():
+                    zf.write(out_p, out_p.name)
+                    added.add(out_str)
+    except Exception:
+        _unlink_quietly(str(tmp_path))
+        raise
+    return tmp_path
+
+
+@app.get("/api/jobs/{job_id}/download-all")
+def api_download_job_zip(job_id: str):
+    """Bundle all converted outputs of a job into a single downloadable ZIP."""
+    job = job_store.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    tmp_path = _build_job_zip(job, job_id)
+    return FileResponse(
+        tmp_path,
+        media_type="application/zip",
+        filename=f"cc2_converted_{job_id}.zip",
+        background=BackgroundTask(_unlink_quietly, str(tmp_path)),
+    )
+
+
+@app.get("/api/manyfold/options")
+async def api_manyfold_options() -> dict[str, Any]:
+    """Return existing Manyfold creators, collections, and tags for dropdowns in the UI."""
+    try:
+        creators, collections, tags = await asyncio.gather(
+            mf_client.list_creators(),
+            mf_client.list_collections(),
+            mf_client.list_tags(),
+        )
+        return {"online": True, "creators": creators, "collections": collections, "tags": tags}
+    except Exception as exc:
+        return {"online": False, "error": str(exc), "creators": [], "collections": [], "tags": []}
+
+
+@app.get("/api/manyfold/tags")
+async def api_manyfold_tags(q: str = Query("")) -> dict[str, Any]:
+    """Live search endpoint for Manyfold tags."""
+    tags = await mf_client.list_tags(query=q)
+    return {"tags": tags}
+
+
+@app.post("/api/ai/configure")
+async def api_ai_configure(req: AIConfigRequest) -> dict[str, Any]:
+    """Configure or authenticate AI Server (direct Ollama :11434 or OpenWebUI :8080)."""
+    try:
+        updates = {
+            k: v
+            for k, v in {
+                "ollama_url": req.ollama_url,
+                "openwebui_url": req.openwebui_url,
+                "api_key": req.api_key,
+                "text_model": req.text_model,
+                "vision_model": req.vision_model,
+            }.items()
+            if v
+        }
+        if updates:
+            await run_in_threadpool(save_ai_runtime_config, updates)
+        if req.email and req.password:
+            return await login_openwebui_and_save_token(req.email, req.password)
+        return await check_ai_server_status()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/config")
+async def api_get_config() -> dict[str, Any]:
+    """Return current runtime configuration with secrets masked."""
+    return {"config": settings.get_sanitized_config()}
+
+
+@app.post("/api/config")
+async def api_save_config(req: AppConfigRequest) -> dict[str, Any]:
+    """Persist Manyfold, AI Server, and Storage settings at runtime and reload clients."""
+    try:
+        raw_updates = req.model_dump(exclude_none=True, exclude={"email", "password"})
+        if raw_updates:
+            await run_in_threadpool(settings.save_runtime_config, raw_updates)
+
+        ai_updates = {
+            k: v
+            for k, v in {
+                "ollama_url": req.ollama_url,
+                "openwebui_url": req.openwebui_url,
+                "api_key": req.openwebui_api_key,
+                "text_model": req.ollama_text_model,
+                "vision_model": req.ollama_vision_model,
+            }.items()
+            if v is not None and (k != "api_key" or str(v).strip() != "")
+        }
+        if ai_updates:
+            await run_in_threadpool(save_ai_runtime_config, ai_updates)
+
+        if req.email and req.password:
+            await login_openwebui_and_save_token(req.email, req.password)
+
+        mf_client.reload_from_settings()
+        mf_stat = await mf_client.check_connection()
+        ai_stat = await check_ai_server_status()
+        roots = await run_in_threadpool(_describe_roots)
+        return {
+            "config": settings.get_sanitized_config(),
+            "manyfold": mf_stat,
+            "ai_server": ai_stat,
+            "allowed_roots": roots,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/manyfold/test")
+async def api_test_manyfold() -> dict[str, Any]:
+    """Test Manyfold OAuth2 + API connectivity with the currently configured settings."""
+    mf_client.reload_from_settings()
+    return await mf_client.check_connection()
+
+
+def _gather_preview_images(pkg: PackageMetadata) -> list[bytes]:
+    """Collect up to 3 preview images for `pkg` (loose image files, else plate_1.png from the first .3MF)."""
+    image_bytes_list: list[bytes] = []
+    for f_entry in pkg.files:
+        fp = Path(f_entry["path"])
+        if fp.suffix.lower() in IMAGE_EXTS and fp.exists() and fp.stat().st_size < 4 * 1024 * 1024:
+            ib = fp.read_bytes()
+            image_bytes_list.append(ib)
+            b64 = base64.b64encode(ib).decode("ascii")
+            mime = "image/png" if fp.suffix.lower() == ".png" else "image/jpeg"
+            pkg.preview_images.append(f"data:{mime};base64,{b64}")
+            if len(pkg.preview_images) >= 3:
+                break
+
+    if not pkg.preview_images:
+        # Extract plate_1.png from the first .3mf in the package
+        for f_entry in pkg.files:
+            fp = Path(f_entry["path"])
+            if fp.suffix.lower() == ".3mf" and fp.exists():
+                try:
+                    with zipfile.ZipFile(fp, "r") as zf:
+                        for tn in ("Metadata/plate_1.png", "Metadata/thumbnail.png"):
+                            if tn in zf.namelist():
+                                ib = zf.read(tn)
+                                image_bytes_list.append(ib)
+                                b64 = base64.b64encode(ib).decode("ascii")
+                                pkg.preview_images.append(f"data:image/png;base64,{b64}")
+                                break
+                except Exception:
+                    pass
+            if pkg.preview_images:
+                break
+    return image_bytes_list
+
+
+def _group_prepare_targets(paths: list[str]) -> dict[str, Path]:
+    """Group requested paths by package container, enforcing the allow-list. Runs in a threadpool."""
+    grouped_targets: dict[str, Path] = {}
+    for raw_p in paths:
+        clean_p = raw_p.split("::")[0]
+        p = Path(clean_p)
+        if not _is_path_permitted(p):
+            raise HTTPException(status_code=403, detail=f"Path is outside allow-listed roots: {clean_p}")
+        if not p.exists():
+            # Fallback if a skipped report passed a non-existent '- CC2.zip' or '- CC2.3mf' output path
+            alt_name = re.sub(r" - CC2(\.(?:zip|3mf))$", r"\1", p.name, flags=re.IGNORECASE)
+            alt_p = p.with_name(alt_name)
+            if alt_p.exists():
+                p = alt_p
+            else:
+                continue
+        if p.suffix.lower() in ARCHIVE_EXTS:
+            # Use the base archive path (strip ' - CC2.zip' to group source + converted zip together)
+            stem = p.stem[:-6] if p.stem.lower().endswith(" - cc2") else p.stem
+            # Prefer .zip if available (never send raw .rar/.7z to Manyfold)
+            zip_cand = p.with_name(f"{stem}.zip")
+            cc2_cand = p.with_name(f"{stem} - CC2.zip")
+            key_p = zip_cand if zip_cand.exists() else (cc2_cand if cc2_cand.exists() else p)
+            grouped_targets[str(key_p)] = key_p
+        elif p.is_dir():
+            grouped_targets[str(p)] = p
+        else:
+            grouped_targets[str(p.parent)] = p.parent
+    return grouped_targets
+
+
+@app.post("/api/manyfold/prepare")
+async def api_manyfold_prepare(req: ManyfoldPrepareRequest) -> dict[str, Any]:
+    """
+    Group selected converted files into Manyfold model packages (1 package per folder, zip, or loose file),
+    extract rule-based metadata (3MF metadata, datapackage.json, README/txt/pdf, path tags),
+    and optionally enrich with the configured AI Server (OpenWebUI / Ollama) if online.
+    """
+    # Group paths by their package container (a .zip is its own group; files in the same folder share a group).
+    # Grouping touches the filesystem for every path, so it runs in a threadpool.
+    grouped_targets = await run_in_threadpool(_group_prepare_targets, req.paths)
+
+    packages: list[dict[str, Any]] = []
+    ai_status_note = ""
+
+    collections_list = []
+    creators_list = []
+    tags_list = []
+    try:
+        collections_list, creators_list, tags_list = await asyncio.gather(
+            mf_client.list_collections(),
+            mf_client.list_creators(),
+            mf_client.list_tags(),
+        )
+    except Exception:
+        pass
+
+    avail_col_names = [c["name"] for c in collections_list if c.get("name")]
+    avail_tag_names = [t["name"] for t in tags_list if t.get("name")]
+
+    # Probe the AI server once for the whole batch instead of once per package
+    ai_status = await check_ai_server_status() if req.use_ai else None
+    use_images = req.use_ai_images if req.use_ai_images is not None else settings.ai_vision_enabled
+
+    for idx, (_, target_p) in enumerate(grouped_targets.items(), start=1):
+        # Metadata extraction and image reads touch the disk (and whole archives), so keep them off the event loop
+        pkg = await run_in_threadpool(extract_package_metadata, target_p, group_id=f"pkg_{idx}")
+        image_bytes_list = await run_in_threadpool(_gather_preview_images, pkg)
+
+        if req.use_ai:
+            ai_res = await enrich_metadata_with_ai(
+                pkg,
+                image_bytes_list,
+                available_collections=avail_col_names,
+                available_tags=avail_tag_names,
+                status=ai_status,
+                use_images=bool(req.use_ai and use_images),
+            )
+            if ai_res.get("reason"):
+                ai_status_note = ai_res["reason"]
+
+        packages.append(pkg.to_dict())
+
+    return {
+        "packages": packages,
+        "ai_note": ai_status_note,
+        "collections": collections_list,
+        "creators": creators_list,
+        "tags": tags_list,
+    }
+
+
+def _resolve_upload_file_paths(raw_paths: list[str]) -> list[Path]:
+    """Validate/uploadable existing files for a Manyfold upload, enforcing the allow-list. Runs in a threadpool."""
+    fps: list[Path] = []
+    for raw_p in raw_paths:
+        fp = Path(raw_p)
+        if not _is_path_permitted(fp):
+            raise HTTPException(status_code=403, detail=f"Path is outside allow-listed roots: {raw_p}")
+        if fp.exists() and fp.is_file():
+            fps.append(fp)
+    return fps
+
+
+@app.post("/api/manyfold/upload")
+async def api_manyfold_upload(req: ManyfoldUploadRequest) -> dict[str, Any]:
+    if not req.title.strip():
+        raise HTTPException(status_code=400, detail="Model Title is required")
+    fps = await run_in_threadpool(_resolve_upload_file_paths, req.file_paths)
+    if not fps and not req.existing_model_id:
+        raise HTTPException(status_code=400, detail="No valid files selected for upload")
+
+    try:
+        res = await mf_client.sync_package_to_manyfold(
+            title=req.title.strip(),
+            file_paths=fps,
+            existing_model_id=req.existing_model_id.strip(),
+            creator_name=req.creator.strip(),
+            collection_name=req.collection.strip(),
+            tags=[t.strip() for t in req.tags if t.strip()],
+            license_spdx=req.license.strip(),
+            source_url=req.source_url.strip(),
+            description=req.description.strip(),
+            sensitive=req.sensitive,
+        )
+        # Remove uploaded files & job entry from the App (never touches /models or /libraries)
+        cleanup = await run_in_threadpool(job_store.remove_uploaded_files, [str(fp) for fp in fps])
+        res["app_cleanup"] = cleanup
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Manyfold upload failed: {exc}") from exc

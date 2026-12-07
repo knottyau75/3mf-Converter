@@ -1,0 +1,238 @@
+"""Loader for vendored ElegooSlicer CC2 system profiles and key schema."""
+
+import json
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+BUNDLE_PATH = Path(__file__).resolve().parent / "data" / "cc2_profiles_bundle.json"
+BASE_PROJECT_PATH = Path(__file__).resolve().parent / "data" / "cc2_base_project_settings.json"
+
+# Complete ElegooSlicer 1.5.x project_settings valid key set (555 keys)
+ELEGOO_PROJECT_KEYS: set[str] = {
+    "accel_to_decel_enable", "accel_to_decel_factor", "activate_air_filtration",
+    "activate_chamber_temp_control", "adaptive_bed_mesh_margin", "adaptive_pressure_advance",
+    "adaptive_pressure_advance_bridges", "adaptive_pressure_advance_model",
+    "adaptive_pressure_advance_overhangs", "additional_cooling_fan_speed",
+    "align_infill_direction_to_model", "alternate_extra_wall", "auto_toolchange_command",
+    "auxiliary_fan", "bbl_calib_mark_logo", "bbl_use_printhost", "bed_custom_model",
+    "bed_custom_texture", "bed_exclude_area", "bed_mesh_max", "bed_mesh_min",
+    "bed_mesh_probe_distance", "bed_texture_area", "before_layer_change_gcode",
+    "best_object_pos", "bottom_shell_layers", "bottom_shell_thickness",
+    "bottom_solid_infill_flow_ratio", "bottom_surface_density", "bottom_surface_pattern",
+    "bridge_acceleration", "bridge_angle", "bridge_density", "bridge_flow",
+    "bridge_no_support", "bridge_speed", "brim_ears_detection_length", "brim_ears_max_angle",
+    "brim_object_gap", "brim_type", "brim_width", "calib_flowrate_topinfill_special_order",
+    "chamber_temperature", "chamber_temperatures", "change_extrusion_role_gcode",
+    "change_filament_gcode", "close_fan_the_first_x_layers", "complete_print_exhaust_fan_speed",
+    "cool_plate_temp", "cool_plate_temp_initial_layer", "cooling_tube_length",
+    "cooling_tube_retraction", "counterbore_hole_bridging", "curr_bed_type",
+    "default_acceleration", "default_bed_type", "default_filament_colour",
+    "default_filament_profile", "default_jerk", "default_junction_deviation",
+    "default_print_profile", "deretraction_speed", "detect_narrow_internal_solid_infill",
+    "detect_overhang_wall", "detect_thin_wall", "different_settings_to_system", "disable_m73",
+    "dont_filter_internal_bridges", "dont_slow_down_outer_wall", "draft_shield",
+    "during_print_exhaust_fan_speed", "elefant_foot_compensation",
+    "elefant_foot_compensation_layers", "emit_machine_limits_to_gcode", "enable_arc_fitting",
+    "enable_extra_bridge_layer", "enable_filament_ramming", "enable_long_retraction_when_cut",
+    "enable_overhang_bridge_fan", "enable_overhang_speed", "enable_pressure_advance",
+    "enable_prime_tower", "enable_support", "enforce_support_layers", "eng_plate_temp",
+    "eng_plate_temp_initial_layer", "ensure_vertical_shell_thickness", "exclude_object",
+    "extra_loading_move", "extra_perimeters_on_overhangs", "extra_solid_infills",
+    "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod",
+    "extruder_clearance_radius", "extruder_colour", "extruder_offset",
+    "extrusion_rate_smoothing_external_perimeter_only", "fan_cooling_layer_time",
+    "fan_kickstart", "fan_max_speed", "fan_min_speed", "fan_speedup_overhangs",
+    "fan_speedup_time", "filament_colour", "filament_cooling_final_speed",
+    "filament_cooling_initial_speed", "filament_cooling_moves", "filament_cost",
+    "filament_density", "filament_deretraction_speed", "filament_diameter",
+    "filament_end_gcode", "filament_extruder_variant", "filament_flow_ratio", "filament_ids",
+    "filament_is_support", "filament_loading_speed", "filament_loading_speed_start",
+    "filament_long_retractions_when_cut", "filament_max_volumetric_speed",
+    "filament_minimal_purge_on_wipe_tower", "filament_multi_colour",
+    "filament_multitool_ramming", "filament_multitool_ramming_flow",
+    "filament_multitool_ramming_volume", "filament_notes", "filament_ramming_parameters",
+    "filament_retract_before_wipe", "filament_retract_lift_above", "filament_retract_lift_below",
+    "filament_retract_lift_enforce", "filament_retract_restart_extra",
+    "filament_retract_when_changing_layer", "filament_retraction_distances_when_cut",
+    "filament_retraction_length", "filament_retraction_minimum_travel",
+    "filament_retraction_speed", "filament_self_index", "filament_settings_id",
+    "filament_shrink", "filament_shrinkage_compensation_z", "filament_soluble",
+    "filament_stamping_distance", "filament_stamping_loading_speed", "filament_start_gcode",
+    "filament_toolchange_delay", "filament_type", "filament_unloading_speed",
+    "filament_unloading_speed_start", "filament_vendor", "filament_wipe",
+    "filament_wipe_distance", "filament_z_hop", "filament_z_hop_types", "filename_format",
+    "fill_multiline", "filter_out_gap_fill", "first_layer_print_sequence", "flush_into_infill",
+    "flush_into_objects", "flush_into_support", "flush_multiplier", "flush_volumes_matrix",
+    "flush_volumes_vector", "from", "full_fan_speed_layer", "fuzzy_skin",
+    "fuzzy_skin_first_layer", "fuzzy_skin_mode", "fuzzy_skin_noise_type", "fuzzy_skin_octaves",
+    "fuzzy_skin_persistence", "fuzzy_skin_point_distance", "fuzzy_skin_scale",
+    "fuzzy_skin_thickness", "gap_fill_target", "gap_infill_speed", "gcode_add_line_number",
+    "gcode_comments", "gcode_flavor", "gcode_label_objects", "has_scarf_joint_seam",
+    "head_wrap_detect_zone", "high_current_on_filament_swap", "hole_to_polyhole",
+    "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "host_type", "hot_plate_temp",
+    "hot_plate_temp_initial_layer", "idle_temperature", "independent_support_layer_height",
+    "infill_anchor", "infill_anchor_max", "infill_combination",
+    "infill_combination_max_layer_height", "infill_direction", "infill_jerk",
+    "infill_lock_depth", "infill_overhang_angle", "infill_shift_step", "infill_wall_overlap",
+    "initial_layer_acceleration", "initial_layer_infill_speed", "initial_layer_jerk",
+    "initial_layer_line_width", "initial_layer_min_bead_width", "initial_layer_print_height",
+    "initial_layer_speed", "initial_layer_travel_speed", "inner_wall_acceleration",
+    "inner_wall_jerk", "inner_wall_line_width", "inner_wall_speed", "interface_shells",
+    "interlocking_beam", "interlocking_beam_layer_count", "interlocking_beam_width",
+    "interlocking_boundary_avoidance", "interlocking_depth", "interlocking_orientation",
+    "internal_bridge_angle", "internal_bridge_density", "internal_bridge_fan_speed",
+    "internal_bridge_flow", "internal_bridge_speed", "internal_solid_infill_acceleration",
+    "internal_solid_infill_line_width", "internal_solid_infill_pattern",
+    "internal_solid_infill_speed", "ironing_angle", "ironing_fan_speed", "ironing_flow",
+    "ironing_inset", "ironing_pattern", "ironing_spacing", "ironing_speed", "ironing_type",
+    "is_custom_defined", "is_infill_first", "lateral_lattice_angle_1",
+    "lateral_lattice_angle_2", "layer_change_gcode", "layer_height", "line_width",
+    "long_retractions_when_cut", "machine_end_gcode", "machine_load_filament_time",
+    "machine_max_acceleration_e", "machine_max_acceleration_extruding",
+    "machine_max_acceleration_retracting", "machine_max_acceleration_travel",
+    "machine_max_acceleration_x", "machine_max_acceleration_y", "machine_max_acceleration_z",
+    "machine_max_jerk_e", "machine_max_jerk_x", "machine_max_jerk_y", "machine_max_jerk_z",
+    "machine_max_junction_deviation", "machine_max_speed_e", "machine_max_speed_x",
+    "machine_max_speed_y", "machine_max_speed_z", "machine_min_extruding_rate",
+    "machine_min_travel_rate", "machine_pause_gcode", "machine_start_gcode",
+    "machine_tool_change_time", "machine_unload_filament_time", "make_overhang_printable",
+    "make_overhang_printable_angle", "make_overhang_printable_hole_size",
+    "manual_filament_change", "max_bridge_length", "max_layer_height",
+    "max_resonance_avoidance_speed", "max_travel_detour_distance",
+    "max_volumetric_extrusion_rate_slope", "max_volumetric_extrusion_rate_slope_segment_length",
+    "min_bead_width", "min_feature_size", "min_layer_height", "min_length_factor",
+    "min_resonance_avoidance_speed", "min_skirt_length", "min_width_top_surface",
+    "minimum_sparse_infill_area", "mmu_segmented_region_interlocking_depth",
+    "mmu_segmented_region_max_width", "name", "notes", "nozzle_diameter", "nozzle_height",
+    "nozzle_hrc", "nozzle_temperature", "nozzle_temperature_initial_layer",
+    "nozzle_temperature_range_high", "nozzle_temperature_range_low", "nozzle_type",
+    "nozzle_volume", "number_of_giga_printheads", "only_one_wall_first_layer",
+    "only_one_wall_top", "ooze_prevention", "other_layers_print_sequence",
+    "other_layers_print_sequence_nums", "outer_wall_acceleration", "outer_wall_jerk",
+    "outer_wall_line_width", "outer_wall_speed", "overhang_1_4_speed", "overhang_2_4_speed",
+    "overhang_3_4_speed", "overhang_4_4_speed", "overhang_fan_speed",
+    "overhang_fan_threshold", "overhang_reverse", "overhang_reverse_internal_only",
+    "overhang_reverse_threshold", "parking_pos_retraction", "pellet_flow_coefficient",
+    "pellet_modded_printer", "post_process", "precise_outer_wall", "precise_z_height",
+    "preferred_orientation", "preheat_steps", "preheat_time", "pressure_advance",
+    "prime_tower_brim_width", "prime_tower_width", "prime_volume", "print_compatible_printers",
+    "print_flow_ratio", "print_order", "print_sequence", "print_settings_id", "printable_area",
+    "printable_height", "printer_model", "printer_notes", "printer_settings_id",
+    "printer_structure", "printer_technology", "printer_variant",
+    "printhost_authorization_type", "printhost_ssl_ignore_revoke", "printing_by_object_gcode",
+    "purge_in_prime_tower", "raft_contact_distance", "raft_expansion",
+    "raft_first_layer_density", "raft_first_layer_expansion", "raft_layers",
+    "reduce_crossing_wall", "reduce_fan_stop_start_freq", "reduce_infill_retraction",
+    "required_nozzle_HRC", "resolution", "resonance_avoidance", "retract_before_wipe",
+    "retract_length_toolchange", "retract_lift_above", "retract_lift_below",
+    "retract_lift_enforce", "retract_restart_extra", "retract_restart_extra_toolchange",
+    "retract_when_changing_layer", "retraction_distances_when_cut", "retraction_length",
+    "retraction_minimum_travel", "retraction_speed", "role_based_wipe_speed",
+    "scan_first_layer", "scarf_angle_threshold", "scarf_joint_flow_ratio",
+    "scarf_joint_speed", "scarf_overhang_threshold", "seam_gap", "seam_position",
+    "seam_slope_conditional", "seam_slope_entire_loop", "seam_slope_inner_walls",
+    "seam_slope_min_length", "seam_slope_start_height", "seam_slope_steps", "seam_slope_type",
+    "silent_mode", "single_extruder_multi_material", "single_extruder_multi_material_priming",
+    "single_loop_draft_shield", "skeleton_infill_density", "skeleton_infill_line_width",
+    "skin_infill_density", "skin_infill_depth", "skin_infill_line_width", "skirt_distance",
+    "skirt_height", "skirt_loops", "skirt_speed", "skirt_start_angle", "skirt_type",
+    "slice_closing_radius", "slicing_mode", "slow_down_for_layer_cooling",
+    "slow_down_layer_time", "slow_down_layers", "slow_down_min_speed",
+    "slowdown_for_curled_perimeters", "small_area_infill_flow_compensation",
+    "small_area_infill_flow_compensation_model", "small_perimeter_speed",
+    "small_perimeter_threshold", "solid_infill_direction", "solid_infill_filament",
+    "solid_infill_rotate_template", "sparse_infill_acceleration", "sparse_infill_density",
+    "sparse_infill_filament", "sparse_infill_line_width", "sparse_infill_pattern",
+    "sparse_infill_rotate_template", "sparse_infill_speed", "spiral_finishing_flow_ratio",
+    "spiral_mode", "spiral_mode_max_xy_smoothing", "spiral_mode_smooth",
+    "spiral_starting_flow_ratio", "staggered_inner_seams", "standby_temperature_delta",
+    "start_end_points", "supertack_plate_temp", "supertack_plate_temp_initial_layer",
+    "support_air_filtration", "support_angle", "support_base_pattern",
+    "support_base_pattern_spacing", "support_bottom_interface_spacing",
+    "support_bottom_z_distance", "support_chamber_temp_control",
+    "support_critical_regions_only", "support_expansion", "support_filament",
+    "support_interface_bottom_layers", "support_interface_filament",
+    "support_interface_loop_pattern", "support_interface_not_for_body",
+    "support_interface_pattern", "support_interface_spacing", "support_interface_speed",
+    "support_interface_top_layers", "support_ironing", "support_ironing_flow",
+    "support_ironing_pattern", "support_ironing_spacing", "support_line_width",
+    "support_material_interface_fan_speed", "support_multi_bed_types",
+    "support_multi_filament", "support_object_first_layer_gap", "support_object_xy_distance",
+    "support_on_build_plate_only", "support_remove_small_overhang", "support_speed",
+    "support_style", "support_threshold_angle", "support_threshold_overlap",
+    "support_top_z_distance", "support_type", "support_wan_network",
+    "symmetric_infill_y_axis", "temperature_vitrification", "template_custom_gcode",
+    "textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer",
+    "textured_plate_temp", "textured_plate_temp_initial_layer", "thick_bridges",
+    "thick_internal_bridges", "thumbnails", "thumbnails_format", "time_cost",
+    "time_lapse_gcode", "timelapse_type", "top_bottom_infill_wall_overlap",
+    "top_shell_layers", "top_shell_thickness", "top_solid_infill_flow_ratio",
+    "top_surface_acceleration", "top_surface_density", "top_surface_jerk",
+    "top_surface_line_width", "top_surface_pattern", "top_surface_speed",
+    "travel_acceleration", "travel_jerk", "travel_slope", "travel_speed", "travel_speed_z",
+    "tree_support_adaptive_layer_height", "tree_support_angle_slow", "tree_support_auto_brim",
+    "tree_support_branch_angle", "tree_support_branch_angle_organic",
+    "tree_support_branch_diameter", "tree_support_branch_diameter_angle",
+    "tree_support_branch_diameter_organic", "tree_support_branch_distance",
+    "tree_support_branch_distance_organic", "tree_support_brim_width",
+    "tree_support_tip_diameter", "tree_support_top_rate", "tree_support_wall_count",
+    "upward_compatible_machine", "use_firmware_retraction", "use_relative_e_distances",
+    "version", "wall_direction", "wall_distribution_count", "wall_filament", "wall_generator",
+    "wall_loops", "wall_sequence", "wall_transition_angle",
+    "wall_transition_filter_deviation", "wall_transition_length", "wipe",
+    "wipe_before_external_loop", "wipe_distance", "wipe_on_loops", "wipe_speed",
+    "wipe_tower_bridging", "wipe_tower_cone_angle", "wipe_tower_extra_flow",
+    "wipe_tower_extra_rib_length", "wipe_tower_extra_spacing", "wipe_tower_filament",
+    "wipe_tower_fillet_wall", "wipe_tower_max_purge_speed", "wipe_tower_no_sparse_layers",
+    "wipe_tower_rib_width", "wipe_tower_rotation_angle", "wipe_tower_wall_type",
+    "wipe_tower_x", "wipe_tower_y", "wiping_volumes_extruders", "xy_contour_compensation",
+    "xy_hole_compensation", "z_hop", "z_hop_types", "z_offset",
+}
+
+
+@lru_cache(maxsize=1)
+def load_bundle() -> dict[str, Any]:
+    return json.loads(BUNDLE_PATH.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def load_base_project_settings() -> dict[str, Any]:
+    if BASE_PROJECT_PATH.exists():
+        return json.loads(BASE_PROJECT_PATH.read_text(encoding="utf-8"))
+    return {}
+
+
+def get_base_project_settings() -> dict[str, Any]:
+    return dict(load_base_project_settings())
+
+
+def get_machine_preset() -> dict[str, Any]:
+    return dict(load_bundle()["machine"])
+
+
+def get_process_preset(name: str) -> dict[str, Any]:
+    procs = load_bundle()["processes"]
+    if name in procs:
+        return dict(procs[name])
+    return dict(procs["0.20mm Standard @Elegoo CC2 0.4 nozzle"])
+
+
+def get_filament_preset(name: str) -> dict[str, Any]:
+    fils = load_bundle()["filaments"]
+    if name in fils:
+        return dict(fils[name])
+    return dict(fils.get("Elegoo PLA Basic @ECC2") or fils["Elegoo PLA @ECC2"])
+
+
+def get_valid_keys() -> set[str]:
+    b = load_bundle()
+    return set(b["valid_keys"]) | ELEGOO_PROJECT_KEYS
+
+
+def get_per_filament_keys() -> set[str]:
+    return set(load_bundle()["per_filament_keys"])
+
+
+def get_source_filament_lookup() -> dict[str, dict[str, str]]:
+    return load_bundle().get("source_filament_ids", {})

@@ -1,0 +1,190 @@
+"""Maps any source filament (Bambu, Orca, Creality, Prusa, Cura, generic) to the closest Elegoo @ECC2 system filament."""
+
+import re
+from cc2conv.model.project import FilamentSlot
+from cc2conv.profiles.loader import get_filament_preset, get_source_filament_lookup
+
+# Available Elegoo @ECC2 system filaments in ElegooSlicer 1.5.x
+ECC2_TAXONOMY: dict[tuple[str, str | None], str] = {
+    ("PLA", None): "Elegoo PLA @ECC2",
+    ("PLA", "Basic"): "Elegoo PLA Basic @ECC2",
+    ("PLA", "Matte"): "Elegoo PLA Matte @ECC2",
+    ("PLA", "Silk"): "Elegoo PLA Silk @ECC2",
+    ("PLA", "Galaxy"): "Elegoo PLA Galaxy @ECC2",
+    ("PLA", "Sparkle"): "Elegoo PLA Sparkle @ECC2",
+    ("PLA", "Marble"): "Elegoo PLA Marble @ECC2",
+    ("PLA", "Wood"): "Elegoo PLA Wood @ECC2",
+    ("PLA", "Glow"): "Elegoo PLA Glow @ECC2",
+    ("PLA", "CF"): "Elegoo PLA-CF @ECC2",
+    ("PLA", "Translucent"): "Elegoo PLA Translucent @ECC2",
+    ("PLA", "PRO"): "Elegoo PLA PRO @ECC2",
+    ("PLA", "Plus"): "Elegoo PLA+ @ECC2",
+    ("PLA", "Rapid"): "Elegoo Rapid PLA+ @ECC2",
+    ("PETG", None): "Elegoo PETG @ECC2",
+    ("PETG", "HF"): "Elegoo PETG HF @ECC2",
+    ("PETG", "Rapid"): "Elegoo Rapid PETG @ECC2",
+    ("PETG", "CF"): "Elegoo PETG-CF @ECC2",
+    ("PETG", "GF"): "Elegoo PETG-GF @ECC2",
+    ("PETG", "PRO"): "Elegoo PETG PRO @ECC2",
+    ("PETG", "Translucent"): "Elegoo PETG Translucent @ECC2",
+    ("PETG", "Glitter"): "Elegoo PETG Glitter @ECC2",
+    ("ABS", None): "Elegoo ABS @ECC2",
+    ("ABS", "CF"): "Elegoo ABS-CF @ECC2",
+    ("ASA", None): "Elegoo ASA @ECC2",
+    ("ASA", "CF"): "Elegoo ASA-CF @ECC2",
+    ("PC", None): "Elegoo PC @ECC2",
+    ("PC", "FR"): "Elegoo PC-FR @ECC2",
+    ("PA", None): "Elegoo PAHT-CF @ECC2",
+    ("PA", "CF"): "Elegoo PAHT-CF @ECC2",
+    ("PA6", "CF"): "Elegoo PA6-CF @ECC2",
+    ("PA612", "CF"): "Elegoo PA612-CF @ECC2",
+    ("PET", "CF"): "Elegoo PET-CF @ECC2",
+    ("TPU", None): "Elegoo TPU 95A @ECC2",
+    ("TPU", "Rapid"): "Elegoo Rapid TPU 95A @ECC2",
+    ("TPU", "72D"): "Elegoo TPU 72D @ECC2",
+    ("TPU", "AMS"): "Elegoo TPU 72D @ECC2",
+}
+
+
+def normalize_hex_colour(col: str) -> str:
+    c = (col or "").strip()
+    if not c:
+        return "#8E9091"
+    if not c.startswith("#"):
+        c = "#" + c
+    # Strip alpha channel if 8-hex (#RRGGBBAA -> #RRGGBB)
+    if len(c) == 9:
+        c = c[:7]
+    if len(c) == 4:
+        c = "#" + "".join(ch * 2 for ch in c[1:])
+    if not re.match(r"^#[0-9A-Fa-f]{6}$", c):
+        return "#8E9091"
+    return c.upper()
+
+
+def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> tuple[str, str | None, list[str]]:
+    """Return (base_material, subtype, warnings)."""
+    warnings: list[str] = []
+    lookup = get_source_filament_lookup()
+    if raw_id and raw_id in lookup:
+        info = lookup[raw_id]
+        if not raw_profile:
+            raw_profile = info.get("name", "")
+        if not raw_type:
+            raw_type = info.get("material", "")
+
+    combined = f"{raw_type} {raw_profile} {raw_id}".upper()
+
+    # Determine base material
+    base = "PLA"
+    if "PVA" in combined or "BVOH" in combined or "HIPS" in combined or "SUPPORT" in combined:
+        base = "PLA"
+        warnings.append(
+            f"Soluble/dedicated support filament ({raw_profile or raw_type}) mapped to Elegoo PLA @ECC2; verify support interface settings."
+        )
+        return base, None, warnings
+    elif "PA612" in combined:
+        base = "PA612"
+    elif "PA6" in combined:
+        base = "PA6"
+    elif any(k in combined for k in ("PAHT", "PA-CF", "NYLON", "PA12")):
+        base = "PA"
+    elif "PET-CF" in combined or "PET CF" in combined:
+        base = "PET"
+    elif "PETG" in combined or "PCTG" in combined:
+        base = "PETG"
+    elif "ASA" in combined:
+        base = "ASA"
+    elif "ABS" in combined:
+        base = "ABS"
+    elif "PC" in combined or "POLYCARBONATE" in combined:
+        base = "PC"
+    elif "TPU" in combined or "TPE" in combined or "FLEX" in combined:
+        base = "TPU"
+    elif "PLA" in combined:
+        base = "PLA"
+
+    # Determine subtype
+    sub: str | None = None
+    if base == "PLA":
+        if "CF" in combined or "CARBON" in combined:
+            sub = "CF"
+        elif "SILK" in combined or "DUAL" in combined or "TRI" in combined or "METAL" in combined:
+            sub = "Silk"
+        elif "MATTE" in combined or "POLYTERRA" in combined:
+            sub = "Matte"
+        elif "GALAXY" in combined:
+            sub = "Galaxy"
+        elif "SPARKLE" in combined or "GLITTER" in combined or "STARLIGHT" in combined:
+            sub = "Sparkle"
+        elif "MARBLE" in combined or "STONE" in combined or "ROCK" in combined:
+            sub = "Marble"
+        elif "WOOD" in combined:
+            sub = "Wood"
+        elif "GLOW" in combined or "LUMINOUS" in combined:
+            sub = "Glow"
+        elif "TRANSLUCENT" in combined or "TRANSPARENT" in combined or "CLEAR" in combined:
+            sub = "Translucent"
+        elif "RAPID" in combined or "HIGH SPEED" in combined or "HF" in combined or "HYPER" in combined:
+            sub = "Rapid"
+        elif "PRO" in combined:
+            sub = "PRO"
+        elif "PLA+" in combined or "PLUS" in combined or "TOUGH" in combined:
+            sub = "Plus"
+        elif "BASIC" in combined or "BBL" in combined or "BAMBU" in combined:
+            sub = "Basic"
+        else:
+            sub = "Basic"
+    elif base == "PETG":
+        if "CF" in combined or "CARBON" in combined:
+            sub = "CF"
+        elif "GF" in combined or "GLASS" in combined:
+            sub = "GF"
+        elif "HF" in combined:
+            sub = "HF"
+        elif "RAPID" in combined or "HIGH SPEED" in combined or "HYPER" in combined:
+            sub = "Rapid"
+        elif "TRANSLUCENT" in combined or "TRANSPARENT" in combined or "CLEAR" in combined:
+            sub = "Translucent"
+        elif "GLITTER" in combined or "SPARKLE" in combined:
+            sub = "Glitter"
+        elif "PRO" in combined or "TOUGH" in combined:
+            sub = "PRO"
+    elif base in ("ABS", "ASA", "PA", "PA6", "PA612", "PET"):
+        if "CF" in combined or "CARBON" in combined or base in ("PA", "PA6", "PA612", "PET"):
+            sub = "CF"
+    elif base == "PC":
+        if "FR" in combined:
+            sub = "FR"
+    elif base == "TPU":
+        if "72D" in combined or "AMS" in combined:
+            sub = "72D"
+        elif "RAPID" in combined or "HIGH SPEED" in combined:
+            sub = "Rapid"
+        if "85A" in combined or "90A" in combined:
+            warnings.append(
+                f"Soft TPU ({raw_profile or raw_type}) mapped to Elegoo TPU 95A @ECC2; feed directly bypassing CANVAS."
+            )
+        else:
+            warnings.append(
+                f"TPU filament ({raw_profile or raw_type}) requires direct spool feeding unless using rigid TPU 72D; verify CANVAS compatibility."
+            )
+
+    return base, sub, warnings
+
+
+def map_filament_slot(slot: FilamentSlot) -> list[str]:
+    """Populates `slot.material`, `slot.subtype`, `slot.target_preset`, `slot.target_id`, and normalizes `slot.colour`."""
+    slot.colour = normalize_hex_colour(slot.colour)
+    base, sub, warnings = parse_material_and_subtype(slot.material, slot.source_profile, slot.source_id)
+    slot.material = base
+    slot.subtype = sub
+
+    preset_name = ECC2_TAXONOMY.get((base, sub)) or ECC2_TAXONOMY.get((base, None)) or "Elegoo PLA Basic @ECC2"
+    preset_data = get_filament_preset(preset_name)
+    slot.target_preset = preset_name
+    fid = preset_data.get("filament_id") or preset_data.get("_setting_id") or "EPLABASICECC2"
+    if isinstance(fid, list):
+        fid = fid[0]
+    slot.target_id = str(fid)
+    return warnings
