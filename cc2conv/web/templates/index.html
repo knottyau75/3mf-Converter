@@ -887,7 +887,11 @@
           </div>
           <div class="form-group full">
             <label>Or OpenWebUI API Key <span id="cfg-ai-key-badge" style="color:var(--muted);"></span></label>
-            <input type="password" id="cfg-ai-ow-key" placeholder="Leave blank to keep existing key" style="background:#10151e; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%;" />
+            <input type="password" id="cfg-ai-ow-key" placeholder="Leave blank to keep existing key" />
+            <label style="justify-content:flex-start; gap:8px; margin-top:4px; color:var(--text-muted);">
+              <input type="checkbox" id="cfg-ai-clear-key" />
+              Clear stored OpenWebUI API key on save
+            </label>
           </div>
           <div class="form-group">
             <label>Text Model</label>
@@ -929,6 +933,24 @@
         <div style="display:flex; gap:10px;">
           <button type="button" class="btn" onclick="saveAllSettings()">Save Settings</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for Admin Token Sign-In (when CC2_ADMIN_TOKEN is enabled) -->
+  <div class="modal-backdrop" id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal" style="max-width:440px;">
+      <h2 style="margin:0 0 8px 0;" id="auth-modal-title">Admin Token Required</h2>
+      <p style="font-size:13px; color:var(--text-muted); margin-top:0;">
+        This CC2 Converter instance is protected by <code>CC2_ADMIN_TOKEN</code>. Enter the token to authenticate your browser session.
+      </p>
+      <div class="form-group">
+        <label for="admin-token-input">Admin Token</label>
+        <input type="password" id="admin-token-input" placeholder="Enter CC2_ADMIN_TOKEN..." onkeydown="if(event.key==='Enter')submitAdminToken()" />
+      </div>
+      <div id="auth-modal-status" role="status" aria-live="polite" style="margin-top:10px; font-size:13px;"></div>
+      <div style="margin-top:14px; display:flex; justify-content:flex-end;">
+        <button type="button" class="btn" onclick="submitAdminToken()">Sign In</button>
       </div>
     </div>
   </div>
@@ -1001,9 +1023,39 @@
       }
     });
 
+    async function submitAdminToken() {
+      const inp = document.getElementById('admin-token-input');
+      const st = document.getElementById('auth-modal-status');
+      const tok = (inp.value || '').trim();
+      if (!tok) {
+        st.innerHTML = '<span style="color:var(--red);">Enter an admin token.</span>';
+        return;
+      }
+      st.innerHTML = '<span style="color:var(--yellow);">Verifying token...</span>';
+      const res = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token: tok})
+      });
+      if (!res.ok) {
+        st.innerHTML = '<span style="color:var(--red);">Invalid admin token.</span>';
+        return;
+      }
+      inp.value = '';
+      st.innerHTML = '';
+      document.getElementById('auth-modal').classList.remove('open');
+      await refreshStatus();
+      browseServer('');
+    }
+
     async function refreshStatus() {
       try {
         const res = await fetch('/api/status');
+        if (res.status === 401) {
+          document.getElementById('auth-modal').classList.add('open');
+          setTimeout(() => document.getElementById('admin-token-input')?.focus(), 10);
+          return;
+        }
         const d = await res.json();
         const mfDot = document.getElementById('dot-manyfold');
         const mfTxt = document.getElementById('txt-manyfold');
@@ -1102,6 +1154,7 @@
         email: document.getElementById('cfg-ai-ow-email').value.trim(),
         password: document.getElementById('cfg-ai-ow-pass').value,
         openwebui_api_key: document.getElementById('cfg-ai-ow-key').value.trim(),
+        clear_openwebui_api_key: document.getElementById('cfg-ai-clear-key').checked,
         ollama_text_model: document.getElementById('cfg-ai-text-model').value.trim(),
         ollama_vision_model: document.getElementById('cfg-ai-vision-model').value.trim(),
         ai_vision_enabled: document.getElementById('cfg-ai-vision-enabled').checked,
@@ -1114,18 +1167,28 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(payload)
       });
+      if (res.status === 401) {
+        closeSettingsModal();
+        document.getElementById('auth-modal').classList.add('open');
+        return;
+      }
       const d = await res.json();
       if (!res.ok) {
         st.innerHTML = `<span style="color:var(--red);">Error: ${escapeHtml(d.detail || 'Failed to save settings')}</span>`;
         return;
       }
+      document.getElementById('cfg-ai-clear-key').checked = false;
+      if (d.config) {
+        document.getElementById('cfg-mf-secret-badge').textContent = d.config.has_manyfold_secret ? '(Saved)' : '(Not set)';
+        document.getElementById('cfg-ai-key-badge').textContent = d.config.has_openwebui_api_key ? '(Saved)' : '(Not set)';
+      }
       const mfMsg = (d.manyfold && d.manyfold.online)
-        ? `✅ Manyfold: Online (${d.manyfold.total_models} models)`
-        : `⚠️ Manyfold: ${escapeHtml((d.manyfold && d.manyfold.error) || 'Offline')}`;
+        ? `Manyfold: Online (${d.manyfold.total_models} models)`
+        : `Manyfold: ${escapeHtml((d.manyfold && d.manyfold.error) || 'Offline')}`;
       const aiMsg = (d.ai_server && d.ai_server.online)
-        ? `✅ AI: Online (${(d.ai_server.models || []).length} models)`
-        : `⚠️ AI: ${escapeHtml((d.ai_server && d.ai_server.error) || 'Offline')}`;
-      st.innerHTML = `<div>Saved! ${mfMsg} · ${aiMsg}</div>`;
+        ? `AI: Online (${(d.ai_server.models || []).length} models)`
+        : `AI: ${escapeHtml((d.ai_server && d.ai_server.error) || 'Offline')}`;
+      st.innerHTML = `<div>Saved. ${mfMsg} · ${aiMsg}</div>`;
       await refreshStatus();
       browseServer('');
     }

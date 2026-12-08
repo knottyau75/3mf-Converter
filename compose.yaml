@@ -9,23 +9,31 @@ services:
       - "${PORT:-8090}:8090"
     env_file:
       - .env
+    # Note: Inside Docker, `localhost` refers to THIS container, not your host machine.
+    # Set MANYFOLD_URL / OLLAMA_URL / OPENWEBUI_URL in `.env` to a LAN IP, Docker service name
+    # (added to CC2_ALLOWED_OUTBOUND_HOSTS), or `http://host.docker.internal:<port>`.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - TZ=${TZ:-UTC}
-      - DATA_DIR=/app/data
+      - DATA_DIR=${DATA_DIR:-/app/data}
       - ALLOWED_ROOTS=${ALLOWED_ROOTS:-/data/models:/libraries}
       - UPLOADS_CONVERTED_DIR=${UPLOADS_CONVERTED_DIR:-/data/models/converted/uploads}
-      - MANYFOLD_URL=${MANYFOLD_URL:-http://localhost:3214}
-      - MANYFOLD_PUBLIC_URL=${MANYFOLD_PUBLIC_URL:-http://localhost:3214}
-      - MANYFOLD_LIBRARIES_MOUNT=/libraries
-      - MANYFOLD_DB_PATH=/manyfold-config/manyfold.sqlite3
-      - OLLAMA_URL=${OLLAMA_URL:-http://localhost:11434}
-      - OPENWEBUI_URL=${OPENWEBUI_URL:-http://localhost:8080}
+      - CC2_ADMIN_TOKEN=${CC2_ADMIN_TOKEN:-}
+      - CC2_ALLOWED_OUTBOUND_HOSTS=${CC2_ALLOWED_OUTBOUND_HOSTS:-}
+      - MANYFOLD_URL=${MANYFOLD_URL:-http://host.docker.internal:3214}
+      - MANYFOLD_PUBLIC_URL=${MANYFOLD_PUBLIC_URL:-}
+      - MANYFOLD_OAUTH_SCOPES=${MANYFOLD_OAUTH_SCOPES:-public read write upload}
+      - MANYFOLD_LIBRARIES_MOUNT=${MANYFOLD_LIBRARIES_MOUNT:-/libraries}
+      - MANYFOLD_DB_PATH=${MANYFOLD_DB_PATH:-/manyfold-config/manyfold.sqlite3}
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - OPENWEBUI_URL=${OPENWEBUI_URL:-http://host.docker.internal:8080}
       - OLLAMA_TEXT_MODEL=${OLLAMA_TEXT_MODEL:-qwen2.5-coder:14b}
       - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-qwen2.5vl:7b}
       - AI_VISION_ENABLED=${AI_VISION_ENABLED:-0}
       - WORKERS=${WORKERS:-4}
     volumes:
       - ${MODELS_HOST_DIR:-./models}:${MODELS_CONTAINER_DIR:-/data/models}
-      - ${MANYFOLD_LIBRARIES_HOST_DIR:-./manyfold-libraries}:/libraries
+      - ${MANYFOLD_LIBRARIES_HOST_DIR:-./manyfold-libraries}:${MANYFOLD_LIBRARIES_MOUNT:-/libraries}
       - ${MANYFOLD_CONFIG_HOST_DIR:-./manyfold-config}:/manyfold-config:ro
-      - ./data:/app/data
+      - ./data:${DATA_DIR:-/app/data}

@@ -130,7 +130,10 @@ def _rewrite_submodel_object_ids(raw_xml: bytes, id_remap: dict[int, int]) -> by
 
         raw_xml = obj_elem_re.sub(_drop_unreferenced, raw_xml)
 
+    injected_p_uuid = False
+
     def _repl(m: re.Match) -> bytes:
+        nonlocal injected_p_uuid
         prefix, old_id_bytes, suffix = m.group(1), m.group(2), m.group(3)
         try:
             old_id = int(old_id_bytes)
@@ -141,9 +144,32 @@ def _rewrite_submodel_object_ids(raw_xml: bytes, id_remap: dict[int, int]) -> by
             uuid_attr = f' p:UUID="0001{new_id:04x}-81cb-4c03-9d28-80fed5dfa1dc"'.encode("ascii")
             # `suffix` begins with the id attribute's closing quote: add the attribute after it, not inside the id value
             suffix = suffix[:1] + uuid_attr + suffix[1:]
+            injected_p_uuid = True
         return prefix + str(new_id).encode("ascii") + suffix
 
-    return obj_tag_re.sub(_repl, raw_xml)
+    rewritten = obj_tag_re.sub(_repl, raw_xml)
+
+    if injected_p_uuid:
+        # Ensure the submodel's <model ...> root declares xmlns:p and requiredextensions="p"
+        model_open_re = re.compile(rb"(<model\b)([^>]*)(>)")
+
+        def _ensure_p_ns(m: re.Match) -> bytes:
+            start, attrs, end = m.group(1), m.group(2), m.group(3)
+            if not re.search(rb'\bxmlns:p\s*=', attrs):
+                attrs += f' xmlns:p="{NS_P}"'.encode("ascii")
+            req_m = re.search(rb'(\brequiredextensions=")([^"]*)(")', attrs)
+            if req_m:
+                tokens = req_m.group(2).split()
+                if b"p" not in tokens:
+                    tokens.append(b"p")
+                    attrs = attrs[: req_m.start(2)] + b" ".join(tokens) + attrs[req_m.end(2) :]
+            else:
+                attrs += b' requiredextensions="p"'
+            return start + attrs + end
+
+        rewritten = model_open_re.sub(_ensure_p_ns, rewritten, count=1)
+
+    return rewritten
 
 
 def _build_submodel_xml_from_geometry(mesh_obj_id: int, part: MeshPart) -> bytes:

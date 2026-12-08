@@ -60,8 +60,24 @@ class JobStore:
         self.db_path = db_path or (settings.data_dir / "cc2_jobs.sqlite3")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._executor = ThreadPoolExecutor(max_workers=max(1, settings.workers))
+        self._max_workers = max(1, settings.workers)
+        self._executor = ThreadPoolExecutor(max_workers=self._max_workers)
         self._init_db()
+
+    def reconfigure_workers(self, max_workers: int) -> int:
+        """Safely resize the background thread pool without interrupting running jobs."""
+        new_count = int(max_workers)
+        if not (1 <= new_count <= 32):
+            raise ValueError("workers must be between 1 and 32")
+        with self._lock:
+            if new_count == self._max_workers:
+                return self._max_workers
+            old_executor = self._executor
+            self._executor = ThreadPoolExecutor(max_workers=new_count)
+            self._max_workers = new_count
+        # Let already-running jobs finish gracefully on the old pool; new jobs use the new pool
+        old_executor.shutdown(wait=False)
+        return self._max_workers
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=5.0)

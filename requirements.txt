@@ -10,4 +10,3 @@ rectpack>=0.2.2
 pypdf>=4.3.0
 py7zr>=0.22.0
 rarfile>=4.2
-pytest>=8.3.0

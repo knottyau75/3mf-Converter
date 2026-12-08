@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import logging
 import mimetypes
 import os
 from pathlib import Path
@@ -13,8 +14,9 @@ from typing import Any
 import unicodedata
 import httpx
 
-from cc2conv.config import settings
+from cc2conv.config import settings, url_origin
 
+logger = logging.getLogger(__name__)
 ACCEPT_V0 = "application/vnd.manyfold.v0+json"
 
 
@@ -32,8 +34,13 @@ class ManyfoldClient:
         client_secret: str | None = None,
     ):
         self.base_url = (base_url or settings.manyfold_url).rstrip("/")
-        self.client_id = client_id or settings.manyfold_client_id
-        self.client_secret = client_secret or settings.manyfold_client_secret
+        self.client_id = client_id if client_id is not None else settings.manyfold_client_id
+        self.client_secret = (
+            client_secret if client_secret is not None else settings.effective_manyfold_secret()
+        )
+        self.secret_origin = (
+            url_origin(self.base_url) if client_secret else settings.manyfold_secret_origin
+        )
         self._token: str = ""
         self._token_expiry: float = 0.0
         # asyncio locks are bound to the loop that first awaits them, and this client can be used from
@@ -45,11 +52,18 @@ class ManyfoldClient:
         """Refresh URL/OAuth credentials from `settings` and clear cached tokens/lists if changed."""
         new_url = settings.manyfold_url.rstrip("/")
         new_id = settings.manyfold_client_id
-        new_sec = settings.manyfold_client_secret
-        if (new_url, new_id, new_sec) != (self.base_url, self.client_id, self.client_secret):
+        new_sec = settings.effective_manyfold_secret()
+        new_origin = settings.manyfold_secret_origin
+        if (new_url, new_id, new_sec, new_origin) != (
+            self.base_url,
+            self.client_id,
+            self.client_secret,
+            self.secret_origin,
+        ):
             self.base_url = new_url
             self.client_id = new_id
             self.client_secret = new_sec
+            self.secret_origin = new_origin
             self._token = ""
             self._token_expiry = 0.0
             self._named_cache.clear()
@@ -63,6 +77,8 @@ class ManyfoldClient:
             return self._token
         if not self.client_id or not self.client_secret:
             raise RuntimeError("Manyfold OAuth client_id / client_secret are not configured.")
+        if self.secret_origin and url_origin(self.secret_origin) != url_origin(self.base_url):
+            raise RuntimeError("Manyfold OAuth credentials must be re-entered for this Manyfold URL.")
         async with self._token_lock():
             # Re-check inside the lock: a concurrent caller may have refreshed the token while we waited
             if self._token and time.time() < self._token_expiry - 60:
@@ -255,7 +271,8 @@ class ManyfoldClient:
         db_path = settings.manyfold_db_path
         if db_path.exists():
             try:
-                conn = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True, timeout=2.0)
+                uri = f"{db_path.resolve().as_uri()}?mode=ro"
+                conn = sqlite3.connect(uri, uri=True, timeout=2.0)
                 try:
                     if query.strip():
                         q_like = f"%{query.strip()}%"
@@ -271,8 +288,12 @@ class ManyfoldClient:
                     return tags
                 finally:
                     conn.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Manyfold SQLite tag lookup failed for %s (%s); falling back to datapackage.json scan",
+                    db_path,
+                    exc,
+                )
 
         # Fallback: scan datapackage.json files under /libraries
         lib_dir = settings.manyfold_libraries_mount
@@ -492,9 +513,10 @@ class ManyfoldClient:
                 if p_resp.status_code >= 400:
                     raise ValueError(f"Manyfold rejected metadata update (HTTP {p_resp.status_code}): {p_resp.text}")
 
+        pub_url = settings.effective_manyfold_public_url()
         return {
             "status": "uploaded",
             "model_id": model_id,
-            "model_url": f"{settings.manyfold_public_url}/models/{model_id}" if model_id else settings.manyfold_public_url,
+            "model_url": f"{pub_url}/models/{model_id}" if model_id else pub_url,
             "files_uploaded": [u["name"] for u in uploaded_files],
         }

@@ -20,6 +20,13 @@ from cc2conv.writer.structure_check import validate_elegoo_3mf
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
+def _fixture(name: str) -> Path:
+    p = FIXTURES_DIR / name
+    if not p.exists():
+        pytest.skip(f"Binary test fixture '{name}' not present in tests/fixtures/")
+    return p
+
+
 @pytest.mark.parametrize(
     "raw_type,raw_profile,expected_preset",
     [
@@ -66,7 +73,7 @@ def test_plate_mapping():
 
 
 def test_golden_bambu_motormounts(tmp_path: Path):
-    src = FIXTURES_DIR / "bambu_motormounts.3mf"
+    src = _fixture("bambu_motormounts.3mf")
     out = tmp_path / "bambu_motormounts - CC2.3mf"
     rep = convert_single_3mf(src, out)
     assert rep.status == "converted", rep.error
@@ -82,7 +89,7 @@ def test_golden_bambu_motormounts(tmp_path: Path):
 
 
 def test_golden_elegoo_already_cc2_skipped(tmp_path: Path):
-    src = FIXTURES_DIR / "elegoo_walker_holder.3mf"
+    src = _fixture("elegoo_walker_holder.3mf")
     out = tmp_path / "Walker Holder v0 - CC2.3mf"
     rep = convert_single_3mf(src, out, force=False)
     assert rep.status == "skipped"
@@ -91,7 +98,7 @@ def test_golden_elegoo_already_cc2_skipped(tmp_path: Path):
 
 
 def test_golden_prusa_multicolor_mmu_spider(tmp_path: Path):
-    src = FIXTURES_DIR / "prusa_multicolor_spider.3mf"
+    src = _fixture("prusa_multicolor_spider.3mf")
     out = tmp_path / "spider - CC2.3mf"
     rep = convert_single_3mf(src, out)
     assert rep.status == "converted", rep.error
@@ -101,12 +108,8 @@ def test_golden_prusa_multicolor_mmu_spider(tmp_path: Path):
     assert rep.painted_triangles > 0
 
 
-@pytest.mark.skipif(
-    not (FIXTURES_DIR / "creality_axolotl.3mf").exists(),
-    reason="Large Creality fixture excluded from git repo",
-)
 def test_golden_creality_print_axolotl(tmp_path: Path):
-    src = FIXTURES_DIR / "creality_axolotl.3mf"
+    src = _fixture("creality_axolotl.3mf")
     out = tmp_path / "axolotl - CC2.3mf"
     rep = convert_single_3mf(src, out)
     assert rep.status == "converted", rep.error
@@ -116,7 +119,7 @@ def test_golden_creality_print_axolotl(tmp_path: Path):
 
 
 def test_golden_freecad_plain_3mf(tmp_path: Path):
-    src = FIXTURES_DIR / "freecad_plain.3mf"
+    src = _fixture("freecad_plain.3mf")
     out = tmp_path / "freecad_plain - CC2.3mf"
     rep = convert_single_3mf(src, out)
     assert rep.status == "converted", rep.error
@@ -227,7 +230,7 @@ def test_7z_conversion_repackaging_and_manyfold_zip_only(tmp_path: Path):
     from cc2conv.ingest.archive import convert_archive
     from cc2conv.metadata.extract import extract_package_metadata
 
-    src_3mf = FIXTURES_DIR / "bambu_motormounts.3mf"
+    src_3mf = _fixture("bambu_motormounts.3mf")
 
     # 1. .7z containing a 3MF + README -> outputs <stem> - CC2.zip
     arch_7z = tmp_path / "bambu_pack.7z"
@@ -357,7 +360,7 @@ def test_preview_endpoints_loose_and_zip(tmp_path: Path, monkeypatch):
     stl_p = tmp_path / "widget.stl"
     stl_p.write_bytes(b"solid w\nendsolid w\n")
 
-    src_3mf = FIXTURES_DIR / "bambu_motormounts.3mf"
+    src_3mf = _fixture("bambu_motormounts.3mf")
     zip_p = tmp_path / "bundle.zip"
     with zipfile.ZipFile(zip_p, "w") as zf:
         zf.write(src_3mf, "Parts/motormounts.3mf")
@@ -571,7 +574,7 @@ def test_concurrent_conversions_to_same_output_use_distinct_temp_files(tmp_path:
 
     monkeypatch.setattr(writer, "validate_elegoo_3mf", slow_validate)
 
-    src = FIXTURES_DIR / "bambu_motormounts.3mf"
+    src = _fixture("bambu_motormounts.3mf")
     out = tmp_path / "shared - CC2.3mf"
     reports: list = []
     errors: list = []
@@ -603,7 +606,7 @@ def test_failed_write_leaves_no_temp_file(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(writer, "validate_elegoo_3mf", _crash)
     out = tmp_path / "freecad_plain - CC2.3mf"
-    rep = convert_single_3mf(FIXTURES_DIR / "freecad_plain.3mf", out)
+    rep = convert_single_3mf(_fixture("freecad_plain.3mf"), out)
     assert rep.status == "failed"
     assert "simulated validator crash" in rep.error
     assert not out.exists()
@@ -615,7 +618,7 @@ def test_inspect_if_already_cc2_reads_past_first_8kb(tmp_path: Path):
     from cc2conv.ingest.discover import inspect_if_already_cc2_3mf
 
     # Real ElegooSlicer export: printer_model is at ~22 KB in its 31 KB config
-    assert inspect_if_already_cc2_3mf(FIXTURES_DIR / "elegoo_walker_holder.3mf") is True
+    assert inspect_if_already_cc2_3mf(_fixture("elegoo_walker_holder.3mf")) is True
 
     # Synthetic projects padded so printer_model lands past 8 KB; the Bambu one is the negative control
     padding = {f"aaa_padding_{i:04d}": "0" for i in range(600)}
@@ -727,7 +730,7 @@ def test_job_progress_total_grows_with_archive_reports_and_list_jobs_stays_lean(
         arch = tmp_path / "pack.zip"
         with zipfile.ZipFile(arch, "w") as z:
             for i in range(3):
-                z.write(FIXTURES_DIR / "bambu_motormounts.3mf", f"m{i}/model{i}.3mf")
+                z.write(_fixture("bambu_motormounts.3mf"), f"m{i}/model{i}.3mf")
 
         job_id = store.submit_batch("t", "server", [arch], force=True)
         job = None
@@ -766,7 +769,7 @@ def test_job_worker_reaches_failed_state_when_progress_persist_fails(tmp_path: P
     import cc2conv.jobs.store as store_module
     from cc2conv.jobs.store import JobStore
 
-    src = FIXTURES_DIR / "freecad_plain.3mf"
+    src = _fixture("freecad_plain.3mf")
 
     # 1) An intermediate progress write fails mid-batch
     store = JobStore(db_path=tmp_path / "jobs_a.sqlite3")
@@ -818,7 +821,7 @@ def test_job_progress_writes_are_throttled(tmp_path: Path, monkeypatch):
 
     store.update_job_progress = counting_update  # type: ignore[method-assign]
     try:
-        targets = [FIXTURES_DIR / "freecad_plain.3mf", FIXTURES_DIR / "bambu_motormounts.3mf"]
+        targets = [_fixture("freecad_plain.3mf"), _fixture("bambu_motormounts.3mf")]
         job = _wait_for_terminal_job(store, store.submit_batch("t", "server", targets, force=True))
         assert job is not None and job["status"] == "completed"
         assert writes == [True]

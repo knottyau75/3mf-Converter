@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import hashlib
-import ipaddress
 import json
 import os
 import re
@@ -11,10 +10,15 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 import httpx
 
-from cc2conv.config import settings
+from cc2conv.config import (
+    normalise_url as _normalise_url,
+    settings,
+    url_origin as _url_origin,
+    validate_outbound_url,
+    write_secure_json,
+)
 from cc2conv.metadata.extract import (
     APPROVED_SPDX_LICENSES,
     FieldSuggestion,
@@ -29,51 +33,17 @@ _STATUS_CACHE: dict[str, Any] = {"key": None, "expires": 0.0, "value": None}
 _STATUS_CACHE_TTL = 20.0
 
 
-def _normalise_url(url: Any) -> str:
-    return str(url or "").strip().rstrip("/")
-
-
-def _url_origin(url: Any) -> str:
-    """Scheme/host/port identity of a URL, for deciding whether a stored token may be sent to it."""
-    parsed = urlparse(_normalise_url(url))
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if not host or not parsed.scheme:
-        return ""
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
-    return f"{parsed.scheme.lower()}://{host}:{port}"
-
-
 def _validate_ai_url(url: Any, field: str) -> str:
-    """Only allow AI servers on loopback/private/local addresses (this app runs on a trusted LAN).
-
-    This stops the configure endpoint being used to point the stored OpenWebUI token, or a login
-    password, at an arbitrary public host.
-    """
-    clean = _normalise_url(url)
-    if not clean:
-        return clean
-    parsed = urlparse(clean)
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if parsed.scheme.lower() not in ("http", "https") or not host or parsed.username or parsed.password:
-        raise ValueError(f"Invalid {field}: {url!r}")
-    allowed = host == "localhost" or host.endswith(".local")
-    if not allowed:
-        try:
-            ip = ipaddress.ip_address(host)
-        except ValueError:
-            allowed = False
-        else:
-            allowed = ip.is_loopback or ip.is_private or ip.is_link_local
-    if not allowed:
-        raise ValueError(f"{field} must be a loopback, private or local address: {url!r}")
-    return clean
+    """Validate AI server URLs using the shared outbound URL allow-list rules."""
+    return validate_outbound_url(url, field, allow_empty=True)
 
 
 def _openwebui_headers(cfg: dict[str, str]) -> dict[str, str]:
-    """Authorization header for OpenWebUI, but only when the stored token belongs to the configured origin."""
+    """Authorization header for OpenWebUI, ONLY when the token is explicitly bound to the configured origin."""
     token = (cfg.get("api_key") or "").strip()
-    bound_origin = _url_origin(cfg.get("api_key_origin") or cfg.get("openwebui_url") or "")
-    if token and bound_origin and bound_origin == _url_origin(cfg.get("openwebui_url")):
+    bound_origin = _url_origin(cfg.get("api_key_origin") or "")
+    target_origin = _url_origin(cfg.get("openwebui_url") or "")
+    if token and bound_origin and target_origin and bound_origin == target_origin:
         return {"Authorization": f"Bearer {token}"}
     return {}
 
@@ -95,27 +65,43 @@ _LEGACY_DEFAULT_MODEL_IDS = {"qwen2.5-coder-7b-instruct-q4_k_m"}
 
 
 def _load_ai_runtime_config() -> dict[str, str]:
+    env_ow_url = _normalise_url(settings.openwebui_url)
+    env_api_key = (settings.openwebui_api_key or "").strip()
     out = {
         "ollama_url": _normalise_url(settings.ollama_url),
-        "openwebui_url": _normalise_url(settings.openwebui_url),
-        "api_key": settings.openwebui_api_key,
+        "openwebui_url": env_ow_url,
+        "api_key": "",
         "api_key_origin": "",
         "text_model": settings.ollama_text_model,
         "vision_model": settings.ollama_vision_model,
     }
     saved = _read_saved_ai_config()
-    for k in out:
-        if saved.get(k):
-            out[k] = str(saved[k]).strip()
+
+    for k in ("ollama_url", "openwebui_url", "text_model", "vision_model"):
+        if k in saved and saved[k] is not None:
+            val = str(saved[k]).strip()
+            if val or k in ("ollama_url", "openwebui_url"):
+                out[k] = val
     out["ollama_url"] = _normalise_url(out["ollama_url"])
     out["openwebui_url"] = _normalise_url(out["openwebui_url"])
+
+    if "api_key" in saved:
+        # Explicit saved state (including "" when cleared or after a URL change): never fall back to env
+        out["api_key"] = str(saved.get("api_key") or "").strip()
+        if "api_key_origin" in saved:
+            out["api_key_origin"] = _normalise_url(saved.get("api_key_origin") or "")
+        elif out["api_key"] and saved.get("openwebui_url"):
+            # Legacy ai_config.json saved before api_key_origin existed: bind ONLY to the saved openwebui_url
+            out["api_key_origin"] = _normalise_url(saved.get("openwebui_url"))
+    elif env_api_key and _url_origin(out["openwebui_url"]) == _url_origin(env_ow_url):
+        # No saved key state and OpenWebUI origin matches env: bind env key to env origin
+        out["api_key"] = env_api_key
+        out["api_key_origin"] = env_ow_url
+
     for k in ("text_model", "vision_model"):
         # A stale hard-coded default saved by an older build must not mask OLLAMA_*_MODEL from the environment
         if out[k] in _LEGACY_DEFAULT_MODEL_IDS:
             out[k] = settings.ollama_text_model if k == "text_model" else settings.ollama_vision_model
-    if out["api_key"] and not out["api_key_origin"]:
-        # Legacy config saved before origin binding existed: bind the token to the configured OpenWebUI origin
-        out["api_key_origin"] = out["openwebui_url"]
     return out
 
 
@@ -133,20 +119,24 @@ def _invalidate_ai_status_cache() -> None:
 def save_ai_runtime_config(updates: dict[str, Any]) -> dict[str, str]:
     with _AI_CONFIG_LOCK:
         cfg = _load_ai_runtime_config()
-        previous_openwebui_url = _normalise_url(cfg.get("openwebui_url"))
+        previous_openwebui_origin = _url_origin(cfg.get("openwebui_url"))
 
         if updates.get("ollama_url") is not None:
             cfg["ollama_url"] = _validate_ai_url(updates["ollama_url"], "ollama_url")
         if updates.get("openwebui_url") is not None:
             cfg["openwebui_url"] = _validate_ai_url(updates["openwebui_url"], "openwebui_url")
 
+        new_openwebui_origin = _url_origin(cfg.get("openwebui_url"))
+        origin_changed = new_openwebui_origin != previous_openwebui_origin
+
         if updates.get("api_key") is not None:
-            cfg["api_key"] = str(updates["api_key"]).strip()
+            new_key = str(updates["api_key"]).strip()
+            cfg["api_key"] = new_key
             # A token is minted for one OpenWebUI origin; record which one so it is never replayed elsewhere
-            cfg["api_key_origin"] = cfg["openwebui_url"] if cfg["api_key"] else ""
-        elif _normalise_url(cfg["openwebui_url"]) != previous_openwebui_url:
-            # The OpenWebUI origin changed without a replacement token: drop the old token rather
-            # than sending it to the new host on the next status/enrichment call.
+            cfg["api_key_origin"] = cfg["openwebui_url"] if new_key else ""
+        elif origin_changed:
+            # The OpenWebUI origin changed without a replacement token: explicitly clear the token
+            # and record the cleared state so env/legacy keys are never replayed to the new host.
             cfg["api_key"] = ""
             cfg["api_key_origin"] = ""
 
@@ -165,16 +155,7 @@ def save_ai_runtime_config(updates: dict[str, Any]) -> dict[str, str]:
                 persisted[k] = str(saved[k]).strip()  # keep an explicit choice saved earlier
 
         cfg_file = settings.data_dir / "ai_config.json"
-        cfg_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp_file = cfg_file.with_name(f".{cfg_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        try:
-            tmp_file.write_text(json.dumps(persisted, indent=2), encoding="utf-8")
-            os.replace(tmp_file, cfg_file)
-        finally:
-            try:
-                tmp_file.unlink(missing_ok=True)
-            except Exception:
-                pass
+        write_secure_json(cfg_file, persisted)
         _invalidate_ai_status_cache()
         return cfg
 

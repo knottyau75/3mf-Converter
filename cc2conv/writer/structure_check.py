@@ -54,11 +54,12 @@ def validate_elegoo_3mf(path: Path | str) -> list[str]:
             return errors
 
         # Check rels
-        rels_xml = etree.fromstring(z.read("3D/_rels/3dmodel.model.rels"))
+        xml_parser = etree.XMLParser(resolve_entities=False, no_network=True)
+        rels_xml = etree.fromstring(z.read("3D/_rels/3dmodel.model.rels"), parser=xml_parser)
         rel_targets = {el.get("Target", "").lstrip("/") for el in rels_xml.xpath("//*[local-name()='Relationship']")}
 
         # Check root 3dmodel.model
-        root_xml = etree.fromstring(z.read("3D/3dmodel.model"))
+        root_xml = etree.fromstring(z.read("3D/3dmodel.model"), parser=xml_parser)
         if root_xml.xpath("//*[local-name()='resources']/*[local-name()='object']/*[local-name()='mesh']"):
             errors.append("Root 3D/3dmodel.model contains naked <mesh>; meshes must reside in 3D/Objects/*.model")
 
@@ -90,6 +91,10 @@ def validate_elegoo_3mf(path: Path | str) -> list[str]:
 
         for ofile in obj_files:
             raw_sub = z.read(ofile)
+            try:
+                etree.fromstring(raw_sub, parser=xml_parser)
+            except etree.XMLSyntaxError as exc:
+                errors.append(f"Invalid XML in {ofile}: {exc}")
             for m in obj_id_re.finditer(raw_sub):
                 oid = m.group(1).decode("utf-8", errors="ignore")
                 if not oid.isdigit():

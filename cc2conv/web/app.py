@@ -2,9 +2,12 @@
 
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 from datetime import datetime
+import hmac
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -22,11 +25,12 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from cc2conv.config import settings
+from cc2conv.config import settings, url_origin
 from cc2conv.ingest.discover import ARCHIVE_EXTS, PROCESSABLE_EXTS, discover_targets
 from cc2conv.jobs.store import job_store
 from cc2conv.manyfold.client import ManyfoldClient
 from cc2conv.metadata.ai import (
+    _invalidate_ai_status_cache,
     check_ai_server_status,
     enrich_metadata_with_ai,
     login_openwebui_and_save_token,
@@ -40,14 +44,81 @@ from cc2conv.metadata.extract import (
     extract_package_metadata,
 )
 
+logger = logging.getLogger(__name__)
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
-app = FastAPI(title="Elegoo CC2 3MF Converter & Manyfold Sync", version="1.0.0")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if not settings.effective_admin_token():
+        logger.warning(
+            "CC2_ADMIN_TOKEN is not set; all /api/* endpoints are unauthenticated. "
+            "Set CC2_ADMIN_TOKEN or place this service behind an authenticated reverse proxy."
+        )
+    yield
+
+
+app = FastAPI(title="Elegoo CC2 3MF Converter & Manyfold Sync", version="1.0.0", lifespan=_lifespan)
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 mf_client = ManyfoldClient()
+
+
+def _extract_request_admin_token(request: Request) -> str:
+    hdr = (request.headers.get("X-Admin-Token") or "").strip()
+    if hdr:
+        return hdr
+    auth = (request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return (request.cookies.get("cc2_admin_token") or "").strip()
+
+
+@app.middleware("http")
+async def _admin_token_middleware(request: Request, call_next):
+    expected = settings.effective_admin_token()
+    path = request.url.path
+    if expected and path.startswith("/api/") and path != "/api/auth/session":
+        provided = _extract_request_admin_token(request)
+        if not provided or not hmac.compare_digest(provided, expected):
+            return JSONResponse({"detail": "Admin token required"}, status_code=401)
+    return await call_next(request)
+
+
+def sanitize_upload_relative_path(raw_rel: str, base_dir: Path, fallback_name: str) -> Path:
+    """Safely resolve a browser-supplied relative upload path inside `base_dir`.
+
+    Rejects UNC paths (`\\\\server\\share\\...`), drive letters (`C:\\...`), absolute paths,
+    NUL bytes, and any `..` traversal segment on both Windows and POSIX.
+    """
+    raw = (raw_rel or "").strip()
+    if not raw:
+        raw = fallback_name
+    if "\x00" in raw:
+        raise ValueError("Unsafe upload path: NUL byte not allowed")
+    if raw.startswith(("\\\\", "//", "/", "\\")) or re.match(r"^[A-Za-z]:", raw):
+        raise ValueError(f"Unsafe upload path: absolute or UNC path rejected ({raw_rel!r})")
+
+    # Split on both POSIX and Windows separators so backslashes cannot smuggle traversal on Linux
+    raw_parts = re.split(r"[/\\]+", raw)
+    clean_parts: list[str] = []
+    for part in raw_parts:
+        if part in ("", "."):
+            continue
+        if part == ".." or ":" in part:
+            raise ValueError(f"Unsafe upload path: traversal or drive segment rejected ({raw_rel!r})")
+        clean_parts.append(part)
+
+    if not clean_parts:
+        clean_parts = [fallback_name]
+
+    base_resolved = base_dir.resolve()
+    dest = base_dir.joinpath(*clean_parts).resolve()
+    if dest == base_resolved or not dest.is_relative_to(base_resolved):
+        raise ValueError(f"Unsafe upload path: resolves outside staging directory ({raw_rel!r})")
+    return dest
 
 
 class ServerConvertRequest(BaseModel):
@@ -87,6 +158,10 @@ class AIConfigRequest(BaseModel):
     vision_model: str | None = None
 
 
+class AdminSessionRequest(BaseModel):
+    token: str
+
+
 class AppConfigRequest(BaseModel):
     manyfold_url: str | None = None
     manyfold_public_url: str | None = None
@@ -97,6 +172,7 @@ class AppConfigRequest(BaseModel):
     ollama_url: str | None = None
     openwebui_url: str | None = None
     openwebui_api_key: str | None = None
+    clear_openwebui_api_key: bool = False
     email: str | None = None
     password: str | None = None
     ollama_text_model: str | None = None
@@ -105,6 +181,25 @@ class AppConfigRequest(BaseModel):
     allowed_roots: str | None = None
     uploads_converted_dir: str | None = None
     workers: int | None = None
+
+
+@app.post("/api/auth/session")
+async def api_auth_session(req: AdminSessionRequest, request: Request) -> JSONResponse:
+    """Validate CC2_ADMIN_TOKEN and issue an HttpOnly SameSite=Strict session cookie for browser UI."""
+    expected = settings.effective_admin_token()
+    if not expected:
+        return JSONResponse({"authenticated": True, "auth_enabled": False})
+    if not hmac.compare_digest((req.token or "").strip(), expected):
+        raise HTTPException(status_code=401, detail="Invalid admin token")
+    resp = JSONResponse({"authenticated": True, "auth_enabled": True})
+    resp.set_cookie(
+        key="cc2_admin_token",
+        value=expected,
+        httponly=True,
+        samesite="strict",
+        secure=(request.url.scheme == "https"),
+    )
+    return resp
 
 
 @app.get("/healthz")
@@ -122,6 +217,7 @@ async def index(request: Request) -> HTMLResponse:
             "allowed_roots": roots,
             "manyfold_public_url": settings.effective_manyfold_public_url(),
             "ai_vision_enabled": settings.ai_vision_enabled,
+            "auth_enabled": bool(settings.effective_admin_token()),
         },
     )
 
@@ -257,11 +353,10 @@ def api_convert_upload(
     try:
         for idx, uf in enumerate(files):
             rel = rel_list[idx] if idx < len(rel_list) and rel_list[idx] else (uf.filename or f"file_{idx}.3mf")
-            # Sanitize relative path
-            clean_parts = [p for p in Path(rel).parts if p not in ("", ".", "..", "/", "\\") and ":" not in p]
-            if not clean_parts:
-                clean_parts = [f"upload_{idx}.3mf"]
-            dest = base_dir.joinpath(*clean_parts)
+            try:
+                dest = sanitize_upload_relative_path(rel, base_dir, f"upload_{idx}.3mf")
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             dest.parent.mkdir(parents=True, exist_ok=True)
             with open(dest, "wb") as out_f:
                 shutil.copyfileobj(uf.file, out_f)
@@ -582,41 +677,108 @@ async def api_get_config() -> dict[str, Any]:
 
 @app.post("/api/config")
 async def api_save_config(req: AppConfigRequest) -> dict[str, Any]:
-    """Persist Manyfold, AI Server, and Storage settings at runtime and reload clients."""
+    """Atomically validate and persist Manyfold, AI Server, and Storage settings at runtime."""
+    raw_updates = req.model_dump(
+        exclude_none=True,
+        exclude={"email", "password", "openwebui_api_key", "clear_openwebui_api_key"},
+    )
+    # Phase 1: Dry-run validation before any in-memory or disk mutation
     try:
-        raw_updates = req.model_dump(exclude_none=True, exclude={"email", "password"})
-        if raw_updates:
-            await run_in_threadpool(settings.save_runtime_config, raw_updates)
+        validated = settings.validate_updates(raw_updates)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        ai_updates = {
-            k: v
-            for k, v in {
-                "ollama_url": req.ollama_url,
-                "openwebui_url": req.openwebui_url,
-                "api_key": req.openwebui_api_key,
-                "text_model": req.ollama_text_model,
-                "vision_model": req.ollama_vision_model,
-            }.items()
-            if v is not None and (k != "api_key" or str(v).strip() != "")
-        }
+    # Phase 2: Snapshot in-memory state and config files for rollback on error
+    state_snap = settings.snapshot_state()
+    old_workers = job_store._max_workers
+    app_cfg_path = settings.runtime_config_path
+    ai_cfg_path = settings.data_dir / "ai_config.json"
+    app_cfg_bytes = app_cfg_path.read_bytes() if app_cfg_path.exists() else None
+    ai_cfg_bytes = ai_cfg_path.read_bytes() if ai_cfg_path.exists() else None
+
+    mf_creds_required = False
+    prev_ow_origin = url_origin(settings.openwebui_url)
+    try:
+        if validated:
+            _, mf_creds_required = await run_in_threadpool(settings.save_runtime_config, validated)
+
+        ai_updates: dict[str, Any] = {}
+        for dst_key, val in (
+            ("ollama_url", validated.get("ollama_url")),
+            ("openwebui_url", validated.get("openwebui_url")),
+            ("text_model", validated.get("ollama_text_model")),
+            ("vision_model", validated.get("ollama_vision_model")),
+        ):
+            if val is not None:
+                ai_updates[dst_key] = val
+
+        if req.clear_openwebui_api_key:
+            ai_updates["api_key"] = ""
+        elif req.openwebui_api_key is not None and req.openwebui_api_key.strip():
+            ai_updates["api_key"] = req.openwebui_api_key.strip()
+
         if ai_updates:
             await run_in_threadpool(save_ai_runtime_config, ai_updates)
 
         if req.email and req.password:
             await login_openwebui_and_save_token(req.email, req.password)
 
-        mf_client.reload_from_settings()
-        mf_stat = await mf_client.check_connection()
-        ai_stat = await check_ai_server_status()
-        roots = await run_in_threadpool(_describe_roots)
-        return {
-            "config": settings.get_sanitized_config(),
-            "manyfold": mf_stat,
-            "ai_server": ai_stat,
-            "allowed_roots": roots,
-        }
+        if "workers" in validated:
+            job_store.reconfigure_workers(settings.workers)
     except Exception as exc:
+        # Roll back in-memory settings, executor size, and persisted files
+        settings.restore_state(state_snap)
+        if app_cfg_bytes is None:
+            app_cfg_path.unlink(missing_ok=True)
+        else:
+            app_cfg_path.write_bytes(app_cfg_bytes)
+        if ai_cfg_bytes is None:
+            ai_cfg_path.unlink(missing_ok=True)
+        else:
+            ai_cfg_path.write_bytes(ai_cfg_bytes)
+        if job_store._max_workers != old_workers:
+            job_store.reconfigure_workers(old_workers)
+        mf_client.reload_from_settings()
+        _invalidate_ai_status_cache()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    mf_client.reload_from_settings()
+    if mf_creds_required:
+        # Never probe a newly changed Manyfold URL with old/cleared credentials
+        mf_stat: dict[str, Any] = {
+            "online": False,
+            "credentials_required": True,
+            "url": settings.manyfold_url,
+            "error": "Manyfold URL changed; re-enter OAuth client secret to connect.",
+        }
+    else:
+        mf_stat = await mf_client.check_connection()
+
+    ow_changed_without_key = (
+        "openwebui_url" in validated
+        and url_origin(validated["openwebui_url"]) != prev_ow_origin
+        and not (req.openwebui_api_key and req.openwebui_api_key.strip())
+        and not (req.email and req.password)
+    )
+    if ow_changed_without_key:
+        ai_stat: dict[str, Any] = {
+            "online": False,
+            "needs_auth": True,
+            "url": settings.openwebui_url,
+            "models": [],
+            "error": "OpenWebUI URL changed; previous token was cleared. Enter a new key or sign in.",
+        }
+    else:
+        ai_stat = await check_ai_server_status()
+
+    roots = await run_in_threadpool(_describe_roots)
+    return {
+        "config": settings.get_sanitized_config(),
+        "manyfold": mf_stat,
+        "manyfold_credentials_required": mf_creds_required,
+        "ai_server": ai_stat,
+        "allowed_roots": roots,
+    }
 
 
 @app.post("/api/manyfold/test")

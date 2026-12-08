@@ -33,7 +33,7 @@ def _parse_model_meshes(
     dict[int, tuple[str, int, list[tuple[float, float, float]], list[dict[str, Any]], tuple[float, float, float], tuple[float, float, float], int]],
     list[tuple[int, str, list[tuple[str, int, str]]]],
 ]:
-    root = etree.fromstring(raw_xml, parser=etree.XMLParser(recover=True))
+    root = etree.fromstring(raw_xml, parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
     meshes: dict[
         int,
         tuple[str, int, list[tuple[float, float, float]], list[dict[str, Any]], tuple[float, float, float], tuple[float, float, float], int],
@@ -130,7 +130,7 @@ def read_plain_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
         raise ValueError("Archive contains no .model file")
 
     raw_root = zf.read(model_entry)
-    root_xml = etree.fromstring(raw_root, parser=etree.XMLParser(recover=True))
+    root_xml = etree.fromstring(raw_root, parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
 
     for m_el in root_xml.xpath("./*[local-name()='metadata']"):
         mname = m_el.get("name", "")

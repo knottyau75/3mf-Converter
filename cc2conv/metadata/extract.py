@@ -161,7 +161,7 @@ def _read_3mf_embedded_meta(path_or_bytes: Path | bytes) -> tuple[dict[str, str]
             names = set(zf.namelist())
             model_entry = next((n for n in names if n.lower() == "3d/3dmodel.model"), None)
             if model_entry:
-                root = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True))
+                root = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
                 for m_el in root.xpath("./*[local-name()='metadata']"):
                     k = m_el.get("name", "")
                     v = (m_el.text or "").strip()

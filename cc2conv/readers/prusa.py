@@ -66,7 +66,7 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
     pe_model_name = next((n for n in names if n.lower() == "metadata/slic3r_pe_model.config"), None)
     if pe_model_name:
         try:
-            pm_root = etree.fromstring(zf.read(pe_model_name), parser=etree.XMLParser(recover=True))
+            pm_root = etree.fromstring(zf.read(pe_model_name), parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
             for o_el in pm_root.xpath("./object"):
                 oid = int(o_el.get("id", "0"))
                 vols: list[dict[str, Any]] = []
@@ -112,7 +112,7 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
     if not model_entry:
         raise ValueError("Prusa 3MF missing 3D/3dmodel.model")
 
-    root_xml = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True))
+    root_xml = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
     for m_el in root_xml.xpath("./*[local-name()='metadata']"):
         mname = m_el.get("name", "")
         mval = (m_el.text or "").strip()

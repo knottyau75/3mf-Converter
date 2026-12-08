@@ -212,7 +212,7 @@ def read_orca_family_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
 
     if "Metadata/model_settings.config" in names:
         try:
-            ms_root = etree.fromstring(zf.read("Metadata/model_settings.config"), parser=etree.XMLParser(recover=True))
+            ms_root = etree.fromstring(zf.read("Metadata/model_settings.config"), parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
             for o_el in ms_root.xpath("./object"):
                 oid = int(o_el.get("id", "0"))
                 o_info: dict[str, Any] = {"overrides": {}}
@@ -293,7 +293,7 @@ def read_orca_family_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
     if not model_entry:
         raise ValueError("3MF archive is missing 3D/3dmodel.model")
 
-    root_xml = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True))
+    root_xml = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
     for m_el in root_xml.xpath("./*[local-name()='metadata']"):
         mname = m_el.get("name", "")
         mval = (m_el.text or "").strip()
