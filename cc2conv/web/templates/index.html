@@ -1337,7 +1337,7 @@
       openJobDetail(d.job_id);
     }
 
-    async function loadJobs() {
+    async function loadJobs(refreshDetail = true) {
       const res = await fetch('/api/jobs');
       const d = await res.json();
       const tbody = document.getElementById('jobs-tbody');
@@ -1360,6 +1360,7 @@
           </td>
         </tr>
       `).join('');
+      if (!refreshDetail) return;
       if (activeJobId && (d.jobs || []).some(j => j.job_id === activeJobId)) {
         openJobDetail(activeJobId);
       } else {
@@ -1448,6 +1449,7 @@
         `;
       }).join('');
 
+      loadJobs(false);
       if (pollTimer) clearTimeout(pollTimer);
       if (job.status === 'running') {
         pollTimer = setTimeout(() => openJobDetail(jobId), 1500);
