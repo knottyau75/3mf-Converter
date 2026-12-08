@@ -233,6 +233,22 @@ def test_m8_archive_respects_force_false_for_already_cc2(tmp_path: Path) -> None
     assert reps[0].status == "skipped", f"M8: already-CC2 archive member was not skipped with force=False: {reps[0]}"
 
 
+def test_nested_archive_output_paths_never_reference_temp_dir(tmp_path: Path) -> None:
+    inner = tmp_path / "inner.zip"
+    with zipfile.ZipFile(inner, "w") as zf:
+        zf.writestr("part.stl", "solid s\nendsolid s\n")
+    outer = tmp_path / "outer.zip"
+    with zipfile.ZipFile(outer, "w") as zf:
+        zf.write(inner, arcname="nested/inner.zip")
+
+    reps = convert_archive(outer, force=True)
+    assert reps
+    for rep in reps:
+        base_out = Path(rep.output_file.split("::")[0])
+        assert base_out == outer, f"Nested archive output_file leaked temp path: {rep.output_file}"
+        assert "cc2arc_" not in rep.output_file, f"Temp dir leaked in output_file: {rep.output_file}"
+
+
 # M9: ZIP-embedded datapackage.json is ignored
 def test_m9_zip_embedded_datapackage_json_parsed(tmp_path: Path) -> None:
     arch = tmp_path / "pkg.zip"

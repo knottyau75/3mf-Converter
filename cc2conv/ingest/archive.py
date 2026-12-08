@@ -317,12 +317,9 @@ def convert_archive(
                     nested_out = tmp_root / f"nested_{depth}_out.zip"
                     sub_reps = convert_archive(member_path, nested_out, force=force, depth=depth + 1)
                     nested_had_conv = any(r.status == "converted" for r in sub_reps)
-                    for sr in sub_reps:
-                        sr.source_file = f"{src_p}::{rel_name} -> {Path(sr.source_file).name}"
-                    reports.extend(sub_reps)
 
+                    p_rel = Path(rel_name)
                     if nested_out.exists():
-                        p_rel = Path(rel_name)
                         target_rel = (
                             p_rel.with_name(f"{p_rel.stem} - CC2.zip").as_posix()
                             if nested_had_conv
@@ -333,7 +330,14 @@ def convert_archive(
                             converted_any = True
                         nested_out.unlink(missing_ok=True)
                     else:
+                        target_rel = rel_name
                         zf_out.write(member_path, rel_name)
+
+                    for sr in sub_reps:
+                        sr.source_file = f"{src_p}::{rel_name} -> {Path(sr.source_file).name}"
+                        inner_suffix = sr.output_file.split("::", 1)[1] if "::" in (sr.output_file or "") else ""
+                        sr.output_file = f"__CC2_OUTER__::{target_rel}" + (f" -> {inner_suffix}" if inner_suffix else "")
+                    reports.extend(sub_reps)
                 else:
                     zf_out.write(member_path, rel_name)
 
@@ -353,10 +357,12 @@ def convert_archive(
 
         if converted_any:
             _commit_zip(tmp_out_zip, out_p)
+            final_outer_path = out_p
         elif ext in (".rar", ".7z"):
             # STL-only RAR/7z: repackage into <stem>.zip next to source for Manyfold
             final_dest = Path(out_zip) if out_zip else repack_p
             _commit_zip(tmp_out_zip, final_dest)
+            final_outer_path = final_dest
             reports.append(
                 ConversionReport(
                     source_file=str(src_p),
@@ -367,6 +373,7 @@ def convert_archive(
             )
         else:
             tmp_out_zip.unlink(missing_ok=True)
+            final_outer_path = src_p
             if not reports:
                 reports.append(
                     ConversionReport(
@@ -376,6 +383,10 @@ def convert_archive(
                         skip_reason="ZIP contains no convertible .3mf files",
                     )
                 )
+
+        for rep in reports:
+            if rep.output_file.startswith("__CC2_OUTER__::"):
+                rep.output_file = f"{final_outer_path}::{rep.output_file.split('::', 1)[1]}"
 
     return reports
 
