@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -73,7 +74,7 @@ class ManyfoldClient:
                         "grant_type": "client_credentials",
                         "client_id": self.client_id,
                         "client_secret": self.client_secret,
-                        "scope": "public read write delete upload",
+                        "scope": os.environ.get("MANYFOLD_OAUTH_SCOPES", "public read write upload"),
                     },
                 )
                 resp.raise_for_status()

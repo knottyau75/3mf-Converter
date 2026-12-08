@@ -480,6 +480,38 @@ def test_runtime_config_api_and_secret_masking(tmp_path: Path, monkeypatch):
     assert settings.manyfold_client_secret == "super-secret-xyz"
 
 
+def test_manyfold_oauth_requested_scopes(monkeypatch):
+    import asyncio
+    from cc2conv.manyfold.client import ManyfoldClient
+
+    captured = {}
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"access_token": "tok_123", "expires_in": 3600}
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, data=None, **kwargs):
+            captured["url"] = url
+            captured["data"] = data
+            return _FakeResp()
+
+    monkeypatch.setattr("cc2conv.manyfold.client.httpx.AsyncClient", lambda **kw: _FakeClient())
+    mfc = ManyfoldClient(base_url="http://manyfold.test:3214", client_id="cid", client_secret="csec")
+    tok = asyncio.run(mfc.get_token())
+    assert tok == "tok_123"
+    assert captured["data"]["scope"] == "public read write upload"
+
+
 def test_manyfold_endpoints_reject_paths_outside_allow_list(tmp_path: Path, monkeypatch):
     """/api/manyfold/prepare and /api/manyfold/upload must honour the same allow-list as the other endpoints."""
     from fastapi.testclient import TestClient

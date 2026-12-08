@@ -146,7 +146,7 @@ Settings saved in the UI are persisted to `DATA_DIR/app_config.json` (and `DATA_
 ### Setting Up Manyfold OAuth 2.0 Credentials
 1. Log in to your **Manyfold** web UI as an administrator.
 2. Go to **Settings → Applications** (or `/oauth/applications`) and click **New Application**.
-3. Give it a name (e.g. `CC2 Converter`), set the Redirect URI to `urn:ietf:wg:oauth:2.0:oob` (client credentials flow is used), and select scopes **`read`** and **`write`** (or **`public read write`**).
+3. Give it a name (e.g. `CC2 Converter`), set the Redirect URI to `urn:ietf:wg:oauth:2.0:oob` (client credentials flow is used), and select scopes **`public`**, **`read`**, **`write`**, and **`upload`** (`public read write upload`). *(Optional: add `delete` only if running `tests/verify_live_e2e.py`.)*
 4. Copy the generated **UID (`Client ID`)** and **Secret (`Client Secret`)** into `.env` or the **⚙️ Settings → Manyfold** modal in the app.
 
 ---
