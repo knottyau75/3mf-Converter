@@ -6,6 +6,14 @@ from typing import Any
 from lxml import etree
 
 from cc2conv.mapping.keys_cura import translate_cura_settings
+from cc2conv.readers._common import (
+    OpcIndex,
+    compose_transform_3x4,
+    compute_used_extruders,
+    get_unit_scale,
+    parse_xml_strict,
+    scale_transform_translation,
+)
 from cc2conv.model.project import (
     FilamentSlot,
     MeshPart,
@@ -68,12 +76,14 @@ def read_cura_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
     ir.source_settings = translate_cura_settings(cura_values)
     ir.changed_keys = set(ir.source_settings.keys())
 
+    opc = OpcIndex(zf.namelist())
     # Parse 3D/3dmodel.model
-    model_entry = next((n for n in names if n.lower() == "3d/3dmodel.model"), None)
+    model_entry = opc.resolve("3D/3dmodel.model")
     if not model_entry:
         raise ValueError("Cura 3MF missing 3D/3dmodel.model")
 
-    root_xml = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
+    root_xml = parse_xml_strict(zf.read(model_entry), model_entry)
+    root_unit_scale = get_unit_scale(root_xml)
     for m_el in root_xml.xpath("./*[local-name()='metadata']"):
         mname = m_el.get("name", "")
         mval = (m_el.text or "").strip()
@@ -82,20 +92,26 @@ def read_cura_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
             if mname == "Application":
                 ir.source_app = mval
 
-    build_map: dict[int, str] = {}
+    build_items: list[tuple[int, str, bool]] = []
     for item_el in root_xml.xpath(".//*[local-name()='build']/*[local-name()='item']"):
         try:
             oid = int(item_el.get("objectid", "0"))
-            build_map[oid] = item_el.get("transform", "1 0 0 0 1 0 0 0 1 128 128 0")
         except Exception:
-            pass
+            continue
+        raw_tr = item_el.get("transform", "1 0 0 0 1 0 0 0 1 128 128 0")
+        tr = scale_transform_translation(raw_tr, root_unit_scale)
+        pr = item_el.get("printable", "1") != "0"
+        build_items.append((oid, tr, pr))
+
+    if not build_items:
+        raise ValueError("No build items found in Cura 3MF")
 
     total_tris = 0
     max_ext = max(1, len(extruder_materials))
 
-    # Map mesh objects by ID in case Cura uses component assemblies
+    # Map mesh objects and component assemblies by ID
     mesh_objects: dict[int, tuple[str, int, list[tuple[float, float, float]], list[dict[str, Any]], tuple[float, float, float], tuple[float, float, float]]] = {}
-    comp_objects: list[tuple[int, str, list[tuple[int, str]]]] = []
+    comp_objects: dict[int, tuple[str, list[tuple[int, str]]]] = {}
 
     for obj_el in root_xml.xpath("./*[local-name()='resources']/*[local-name()='object']"):
         try:
@@ -119,20 +135,20 @@ def read_cura_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
             for c_el in comp_els:
                 try:
                     cid = int(c_el.get("objectid", "0"))
-                    ctr = c_el.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0")
+                    ctr = scale_transform_translation(c_el.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0"), root_unit_scale)
                     comps.append((cid, ctr))
                 except Exception:
                     pass
-            comp_objects.append((oid, oname, comps))
+            comp_objects[oid] = (oname, comps)
             continue
 
         verts: list[tuple[float, float, float]] = []
         min_x = min_y = min_z = float("inf")
         max_x = max_y = max_z = float("-inf")
         for v_el in obj_el.xpath(".//*[local-name()='vertex']"):
-            x = float(v_el.get("x", "0"))
-            y = float(v_el.get("y", "0"))
-            z = float(v_el.get("z", "0"))
+            x = float(v_el.get("x", "0")) * root_unit_scale
+            y = float(v_el.get("y", "0")) * root_unit_scale
+            z = float(v_el.get("z", "0")) * root_unit_scale
             verts.append((x, y, z))
             if x < min_x:
                 min_x = x
@@ -161,52 +177,57 @@ def read_cura_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
             bmax = (max_x, max_y, max_z) if max_x != float("-inf") else (10.0, 10.0, 10.0)
             mesh_objects[oid] = (oname, ext_num, verts, tris, bmin, bmax)
 
-    used_in_comp: set[int] = set()
-    for oid, oname, comps in comp_objects:
-        b_tr = build_map.get(oid, "1 0 0 0 1 0 0 0 1 128 128 0")
-        sc = SceneObject(obj_id=oid, name=oname, extruder=1, item_transform=b_tr)
-        for cid, ctr in comps:
-            if cid in mesh_objects:
-                used_in_comp.add(cid)
-                mname, mext, verts, tris, bmin, bmax = mesh_objects[cid]
-                total_tris += len(tris)
-                sc.parts.append(
-                    MeshPart(
-                        part_id=cid,
-                        name=mname,
-                        extruder=mext,
-                        comp_transform=ctr,
-                        vertices=verts,
-                        triangles=tris,
-                        bbox_min=bmin,
-                        bbox_max=bmax,
-                    )
+    def _resolve_cura_parts(target_oid: int, parent_tr: str, visited: set[int], seq: list[int]) -> list[MeshPart]:
+        if target_oid in visited:
+            raise ValueError(f"Cyclic component reference in Cura 3MF: object {target_oid}")
+        if target_oid in mesh_objects:
+            mname, mext, verts, tris, bmin, bmax = mesh_objects[target_oid]
+            seq[0] += 1
+            return [
+                MeshPart(
+                    part_id=seq[0],
+                    name=mname,
+                    extruder=mext,
+                    comp_transform=parent_tr,
+                    vertices=verts,
+                    triangles=tris,
+                    bbox_min=bmin,
+                    bbox_max=bmax,
                 )
-        if sc.parts:
-            ir.objects.append(sc)
+            ]
+        if target_oid in comp_objects:
+            _, comps = comp_objects[target_oid]
+            parts: list[MeshPart] = []
+            for cid, ctr in comps:
+                parts.extend(_resolve_cura_parts(cid, compose_transform_3x4(parent_tr, ctr), visited | {target_oid}, seq))
+            return parts
+        raise ValueError(f"Dangling reference in Cura 3MF: object {target_oid}")
 
-    for oid, (mname, mext, verts, tris, bmin, bmax) in mesh_objects.items():
-        if oid in used_in_comp:
+    used_obj_ids: set[int] = set()
+    next_synth_id = max([oid for oid, *_ in build_items] + list(mesh_objects.keys()) + list(comp_objects.keys()) + [0]) + 1
+
+    for oid, b_tr, b_print in build_items:
+        seq = [0]
+        parts = _resolve_cura_parts(oid, "1 0 0 0 1 0 0 0 1 0 0 0", set(), seq)
+        if not parts:
             continue
-        b_tr = build_map.get(oid, "1 0 0 0 1 0 0 0 1 128 128 0")
-        total_tris += len(tris)
-        sc = SceneObject(obj_id=oid, name=mname, extruder=mext, item_transform=b_tr)
-        sc.parts.append(
-            MeshPart(
-                part_id=oid,
-                name=mname,
-                extruder=mext,
-                vertices=verts,
-                triangles=tris,
-                bbox_min=bmin,
-                bbox_max=bmax,
-            )
-        )
+        if oid in used_obj_ids:
+            scene_oid = next_synth_id
+            next_synth_id += 1
+        else:
+            scene_oid = oid
+        used_obj_ids.add(scene_oid)
+        obj_name = comp_objects[oid][0] if oid in comp_objects else parts[0].name
+        obj_ext = parts[0].extruder
+        for pt in parts:
+            total_tris += len(pt.triangles)
+        sc = SceneObject(obj_id=scene_oid, name=obj_name, extruder=obj_ext, item_transform=b_tr, printable=b_print, parts=parts)
         ir.objects.append(sc)
 
     if not ir.objects:
         raise ValueError("No mesh objects found in Cura 3MF")
 
+    used_extruders = compute_used_extruders(ir)
     palette = ["#8E9091", "#1A1A1A", "#D32F2F", "#FDD835"]
     for i in range(max_ext):
         mat_name = extruder_materials[i][0] if i < len(extruder_materials) else "PLA"
@@ -216,11 +237,12 @@ def read_cura_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
                 material=mat_name or "PLA",
                 colour=palette[i % len(palette)],
                 source_profile=mat_name,
-                used=True,
+                used=(i + 1) in used_extruders,
             )
         )
 
-    thumb = zf.read("Metadata/thumbnail.png") if "Metadata/thumbnail.png" in names else b""
+    thumb_entry = opc.resolve("Metadata/thumbnail.png")
+    thumb = zf.read(thumb_entry) if thumb_entry else b""
     ir.plates = [
         PlateInfo(
             plate_id=1,

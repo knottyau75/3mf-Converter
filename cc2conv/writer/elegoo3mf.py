@@ -17,6 +17,7 @@ from cc2conv.mapping.process import apply_hybrid_process_mapping, normalize_inte
 from cc2conv.model.project import FilamentSlot, MeshPart, PlateInfo, ProjectIR, SceneObject
 from cc2conv.profiles.loader import (
     get_base_project_settings,
+    get_elegoo_version,
     get_filament_preset,
     get_machine_preset,
     get_per_filament_keys,
@@ -28,6 +29,11 @@ from cc2conv.writer.structure_check import validate_elegoo_3mf
 NS_CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 NS_P = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
 NS_BBL = "http://schemas.bambulab.com/package/2021"
+
+
+def _format_client_version(ver: str) -> str:
+    parts = [p.strip() for p in str(ver).split(".") if p.strip()]
+    return ".".join(f"{int(p):02d}" if p.isdigit() else p for p in parts)
 
 
 def _hex_to_rgb(hex_col: str) -> tuple[int, int, int]:
@@ -223,6 +229,7 @@ def build_project_settings(ir: ProjectIR) -> dict[str, Any]:
     ir.report.filaments = []
     for idx, slot in enumerate(ir.filaments):
         slot.index = idx + 1
+        orig_material = slot.material
         f_warns = map_filament_slot(slot)
         ir.report.warnings.extend(f_warns)
         f_preset = get_filament_preset(slot.target_preset)
@@ -231,8 +238,8 @@ def build_project_settings(ir: ProjectIR) -> dict[str, Any]:
             {
                 "slot": slot.index,
                 "colour": slot.colour,
-                "source_material": slot.material,
-                "source_profile": slot.source_profile or slot.material,
+                "source_material": orig_material,
+                "source_profile": slot.source_profile or orig_material,
                 "target_preset": slot.target_preset,
                 "used": slot.used,
             }
@@ -342,7 +349,7 @@ def build_project_settings(ir: ProjectIR) -> dict[str, Any]:
     merged["name"] = "project_settings"
     merged["from"] = "project"
     merged["is_custom_defined"] = "0"
-    merged["version"] = "1.5.1.6"
+    merged["version"] = get_elegoo_version()
 
     # Build different_settings_to_system array: [process_diff, machine_diff, fil1_diff, ..., filN_diff]
     proc_diff = ";".join(sorted(k for k in modified_proc_keys if k in merged))
@@ -511,8 +518,9 @@ def write_elegoo_3mf(ir: ProjectIR, out_path: Path | str) -> Path:
     meta_dict["Title"] = title
     meta_dict["Description"] = f"{existing_desc}\n\n{summary_note}".strip() if existing_desc else summary_note
 
+    elegoo_ver = get_elegoo_version()
     meta_xml_lines = [
-        ' <metadata name="Application">ElegooSlicer-1.5.3.5</metadata>',
+        f' <metadata name="Application">ElegooSlicer-{_xml_escape(elegoo_ver)}</metadata>',
         ' <metadata name="OrcaSlicer">2.4.2</metadata>',
         ' <metadata name="BambuStudio:3mfVersion">1</metadata>',
     ]
@@ -563,18 +571,27 @@ def write_elegoo_3mf(ir: ProjectIR, out_path: Path | str) -> Path:
             )
             ident_counter += 1
 
+        plate_meta_lines = [
+            f'    <metadata key="plater_id" value="{pid}"/>',
+            f'    <metadata key="plater_name" value="{_xml_escape(plate.name)}"/>',
+            '    <metadata key="locked" value="false"/>',
+            '    <metadata key="filament_map_mode" value="Auto For Flush"/>',
+            f'    <metadata key="filament_maps" value="{fil_maps_str}"/>',
+            f'    <metadata key="thumbnail_file" value="Metadata/plate_{pid}.png"/>',
+        ]
+        if plate.no_light_png:
+            plate_meta_lines.append(
+                f'    <metadata key="thumbnail_no_light_file" value="Metadata/plate_no_light_{pid}.png"/>'
+            )
+        if plate.top_png:
+            plate_meta_lines.append(f'    <metadata key="top_file" value="Metadata/top_{pid}.png"/>')
+        if plate.pick_png:
+            plate_meta_lines.append(f'    <metadata key="pick_file" value="Metadata/pick_{pid}.png"/>')
+
         plate_xml_blocks.append(
-            f"  <plate>\n"
-            f'    <metadata key="plater_id" value="{pid}"/>\n'
-            f'    <metadata key="plater_name" value="{_xml_escape(plate.name)}"/>\n'
-            f'    <metadata key="locked" value="false"/>\n'
-            f'    <metadata key="filament_map_mode" value="Auto For Flush"/>\n'
-            f'    <metadata key="filament_maps" value="{fil_maps_str}"/>\n'
-            f'    <metadata key="thumbnail_file" value="Metadata/plate_{pid}.png"/>\n'
-            f'    <metadata key="thumbnail_no_light_file" value="Metadata/plate_no_light_{pid}.png"/>\n'
-            f'    <metadata key="top_file" value="Metadata/top_{pid}.png"/>\n'
-            f'    <metadata key="pick_file" value="Metadata/pick_{pid}.png"/>\n'
-            + "\n".join(inst_lines)
+            "  <plate>\n"
+            + "\n".join(plate_meta_lines)
+            + ("\n" + "\n".join(inst_lines) if inst_lines else "")
             + "\n  </plate>"
         )
 
@@ -593,7 +610,7 @@ def write_elegoo_3mf(ir: ProjectIR, out_path: Path | str) -> Path:
         "<config>\n"
         "  <header>\n"
         '    <header_item key="X-BBL-Client-Name" value="ElegooSlicer"/>\n'
-        '    <header_item key="X-BBL-Client-Version" value="01.05.03.05"/>\n'
+        f'    <header_item key="X-BBL-Client-Version" value="{_xml_escape(_format_client_version(elegoo_ver))}"/>\n'
         "  </header>\n"
         "</config>"
     ).encode("utf-8")

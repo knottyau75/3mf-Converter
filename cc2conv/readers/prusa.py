@@ -5,6 +5,13 @@ from typing import Any
 from lxml import etree
 
 from cc2conv.mapping.keys_prusa import translate_prusa_ini
+from cc2conv.readers._common import (
+    OpcIndex,
+    compute_used_extruders,
+    get_unit_scale,
+    parse_xml_strict,
+    scale_transform_translation,
+)
 from cc2conv.model.project import (
     FilamentSlot,
     MeshPart,
@@ -107,12 +114,14 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
         except Exception:
             pass
 
+    opc = OpcIndex(zf.namelist())
     # 3. Parse root 3D/3dmodel.model
-    model_entry = next((n for n in names if n.lower() == "3d/3dmodel.model"), None)
+    model_entry = opc.resolve("3D/3dmodel.model")
     if not model_entry:
         raise ValueError("Prusa 3MF missing 3D/3dmodel.model")
 
-    root_xml = etree.fromstring(zf.read(model_entry), parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
+    root_xml = parse_xml_strict(zf.read(model_entry), model_entry)
+    root_unit_scale = get_unit_scale(root_xml)
     for m_el in root_xml.xpath("./*[local-name()='metadata']"):
         mname = m_el.get("name", "")
         mval = (m_el.text or "").strip()
@@ -121,19 +130,24 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
             if mname == "Application":
                 ir.source_app = mval
 
-    build_map: dict[int, tuple[str, bool]] = {}
+    build_items: list[tuple[int, str, bool]] = []
     for item_el in root_xml.xpath(".//*[local-name()='build']/*[local-name()='item']"):
         try:
             oid = int(item_el.get("objectid", "0"))
         except Exception:
             continue
-        tr = item_el.get("transform", "1 0 0 0 1 0 0 0 1 128 128 0")
+        raw_tr = item_el.get("transform", "1 0 0 0 1 0 0 0 1 128 128 0")
+        tr = scale_transform_translation(raw_tr, root_unit_scale)
         pr = item_el.get("printable", "1") != "0"
-        build_map[oid] = (tr, pr)
+        build_items.append((oid, tr, pr))
+
+    if not build_items:
+        raise ValueError("No build items found in PrusaSlicer 3MF")
 
     max_extruder_seen = max(len(colours), len(ftypes), 1)
     total_tris = 0
     total_painted = 0
+    parsed_objs: dict[int, tuple[str, list[tuple[float, float, float]], list[dict[str, Any]], tuple[float, float, float], tuple[float, float, float], int]] = {}
 
     for obj_el in root_xml.xpath("./*[local-name()='resources']/*[local-name()='object']"):
         try:
@@ -141,15 +155,14 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
         except Exception:
             continue
         obj_name = obj_el.get("name") or f"Object_{oid}"
-        b_tr, b_print = build_map.get(oid, ("1 0 0 0 1 0 0 0 1 128 128 0", True))
 
         verts: list[tuple[float, float, float]] = []
         min_x = min_y = min_z = float("inf")
         max_x = max_y = max_z = float("-inf")
         for v_el in obj_el.xpath(".//*[local-name()='vertex']"):
-            x = float(v_el.get("x", "0"))
-            y = float(v_el.get("y", "0"))
-            z = float(v_el.get("z", "0"))
+            x = float(v_el.get("x", "0")) * root_unit_scale
+            y = float(v_el.get("y", "0")) * root_unit_scale
+            z = float(v_el.get("z", "0")) * root_unit_scale
             verts.append((x, y, z))
             if x < min_x:
                 min_x = x
@@ -196,13 +209,28 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
         if not all_tris:
             continue
 
-        total_tris += len(all_tris)
-        total_painted += painted_cnt
         bmin = (min_x, min_y, min_z) if min_x != float("inf") else (0.0, 0.0, 0.0)
         bmax = (max_x, max_y, max_z) if max_x != float("-inf") else (10.0, 10.0, 10.0)
+        parsed_objs[oid] = (obj_name, verts, all_tris, bmin, bmax, painted_cnt)
 
+    used_obj_ids: set[int] = set()
+    next_synth_id = max([oid for oid, *_ in build_items] + list(parsed_objs.keys()) + [0]) + 1
+
+    for oid, b_tr, b_print in build_items:
+        if oid not in parsed_objs:
+            raise ValueError(f"Dangling build item objectid={oid} in PrusaSlicer 3MF")
+        obj_name, verts, all_tris, bmin, bmax, painted_cnt = parsed_objs[oid]
+        if oid in used_obj_ids:
+            scene_oid = next_synth_id
+            next_synth_id += 1
+        else:
+            scene_oid = oid
+        used_obj_ids.add(scene_oid)
+
+        total_tris += len(all_tris)
+        total_painted += painted_cnt
         scene_obj = SceneObject(
-            obj_id=oid,
+            obj_id=scene_oid,
             name=obj_name,
             extruder=1,
             item_transform=b_tr,
@@ -211,7 +239,6 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
 
         vols = vol_map.get(oid, [])
         if len(vols) > 1:
-            # Split multi-volume Prusa object into separate MeshParts
             for v_idx, v_info in enumerate(vols, start=1):
                 f_id = max(0, v_info["firstid"])
                 l_id = v_info["lastid"]
@@ -223,7 +250,7 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
                 p_cnt = sum(1 for t in sub_tris if "paint_color" in t)
                 scene_obj.parts.append(
                     MeshPart(
-                        part_id=oid * 100 + v_idx,
+                        part_id=scene_oid * 100 + v_idx,
                         name=v_info.get("name") or f"{obj_name}_vol_{v_idx}",
                         subtype=v_info.get("subtype", "normal_part"),
                         extruder=ext,
@@ -242,7 +269,7 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
             scene_obj.extruder = ext
             scene_obj.parts.append(
                 MeshPart(
-                    part_id=oid,
+                    part_id=scene_oid,
                     name=obj_name,
                     subtype=vols[0].get("subtype", "normal_part") if vols else "normal_part",
                     extruder=ext,
@@ -261,6 +288,7 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
         raise ValueError("No mesh objects found in PrusaSlicer 3MF")
 
     # Populate filaments up to max_extruder_seen
+    used_extruders = compute_used_extruders(ir)
     default_palette = ["#8E9091", "#1A1A1A", "#D32F2F", "#FDD835", "#1976D2", "#388E3C", "#F57C00", "#7B1FA2"]
     for i in range(max_extruder_seen):
         col = colours[i] if i < len(colours) and colours[i] else default_palette[i % len(default_palette)]
@@ -274,14 +302,15 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
                 colour=col,
                 vendor=vend,
                 source_profile=prof,
-                used=True,
+                used=(i + 1) in used_extruders,
             )
         )
 
     thumb = b""
     for tn in ("Metadata/thumbnail.png", "Thumbnails/thumbnail.png", "Metadata/plate_1.png"):
-        if tn in names:
-            thumb = zf.read(tn)
+        resolved_tn = opc.resolve(tn)
+        if resolved_tn:
+            thumb = zf.read(resolved_tn)
             break
 
     ir.plates = [

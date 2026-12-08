@@ -7,9 +7,17 @@ from cc2conv.profiles.loader import get_process_preset
 
 # Design-intent keys carried over from source project into CC2 process preset
 INTENT_KEYS: set[str] = {
-    # Layer height
+    # Layer height & line widths
     "layer_height",
     "initial_layer_print_height",
+    "line_width",
+    "initial_layer_line_width",
+    "outer_wall_line_width",
+    "inner_wall_line_width",
+    "sparse_infill_line_width",
+    "internal_solid_infill_line_width",
+    "top_surface_line_width",
+    "support_line_width",
     # Shells & walls
     "wall_loops",
     "top_shell_layers",
@@ -226,7 +234,8 @@ def normalize_intent_value(key: str, val: Any) -> Any:
         if "normal" in low or "grid" in low or "snug" in low:
             return "normal(auto)" if "manual" not in low else "normal(manual)"
     if key == "wall_sequence":
-        if "outer" in s.lower() and s.lower().find("outer") < s.lower().find("inner"):
+        low = s.lower()
+        if "outside" in low or ("outer" in low and ("inner" not in low or low.find("outer") < low.find("inner"))):
             return "outer wall/inner wall"
         return "inner wall/outer wall"
     if key == "ensure_vertical_shell_thickness":

@@ -10,6 +10,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 
+_CONFIG_TX_LOCK = threading.RLock()
+
+
 def _parse_roots(raw: str, platform_is_windows: bool | None = None) -> list[Path]:
     """Parse ALLOWED_ROOTS cleanly on Windows (`;`-only) and POSIX (`:` via os.pathsep)."""
     is_win = (os.name == "nt") if platform_is_windows is None else platform_is_windows
@@ -54,12 +57,50 @@ def _allowed_outbound_hosts() -> set[str]:
     return hosts
 
 
+_RFC1918_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+_IPV6_ULA_NET = ipaddress.ip_network("fc00::/7")
+_CLOUD_METADATA_IPS = frozenset({
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+})
+
+
+def _is_valid_dot_local_host(host: str) -> bool:
+    """True only for genuine mDNS `.local` hostnames (e.g. `nas.local`), not `.local` or public suffixes."""
+    if not host.endswith(".local") or len(host) <= len(".local"):
+        return False
+    labels = host.split(".")
+    return len(labels) >= 2 and all(bool(lbl) for lbl in labels)
+
+
+def _is_allowed_private_ip(raw_ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Allow loopback, RFC1918 IPv4, and IPv6 ULA; reject link-local and cloud-metadata IPs."""
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address = raw_ip
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip in _CLOUD_METADATA_IPS or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return False
+    # Check loopback before is_reserved (Python 3.11 marks IPv6 ::1 as both loopback and reserved)
+    if ip.is_loopback:
+        return True
+    if ip.is_reserved:
+        return False
+    if isinstance(ip, ipaddress.IPv4Address):
+        return any(ip in net for net in _RFC1918_NETS)
+    return ip in _IPV6_ULA_NET
+
+
 def validate_outbound_url(url: Any, field_name: str, allow_empty: bool = False) -> str:
     """Validate backend outbound service URLs (Manyfold, OpenWebUI, Ollama).
 
-    Requires http/https, rejects embedded credentials and fragments, and permits only
-    loopback/private/local addresses, `host.docker.internal`, or hosts explicitly listed
-    in `CC2_ALLOWED_OUTBOUND_HOSTS`.
+    Requires http/https, rejects embedded credentials and fragments, rejects link-local
+    and cloud-metadata addresses (including IPv4-mapped IPv6), and permits only
+    loopback, RFC1918/ULA private IPs, mDNS `*.local`, `host.docker.internal`, or hosts
+    explicitly listed in `CC2_ALLOWED_OUTBOUND_HOSTS`.
     """
     clean = normalise_url(url)
     if not clean:
@@ -82,22 +123,29 @@ def validate_outbound_url(url: Any, field_name: str, allow_empty: bool = False) 
         raise ValueError(f"Invalid port in {field_name}: {url!r}") from exc
 
     allowed_hosts = _allowed_outbound_hosts()
-    allowed = (
-        host in ("localhost", "host.docker.internal")
-        or host.endswith(".local")
-        or host in allowed_hosts
-    )
-    if not allowed:
-        try:
-            ip = ipaddress.ip_address(host)
-        except ValueError:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+
+    if ip is not None:
+        # Never permit link-local or cloud-metadata IPs even via allow-list overrides
+        unwrapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None else ip
+        if unwrapped in _CLOUD_METADATA_IPS or unwrapped.is_link_local:
             allowed = False
         else:
-            allowed = ip.is_loopback or ip.is_private or ip.is_link_local
+            allowed = _is_allowed_private_ip(ip) or host in allowed_hosts
+    else:
+        allowed = (
+            host in ("localhost", "host.docker.internal")
+            or _is_valid_dot_local_host(host)
+            or host in allowed_hosts
+        )
+
     if not allowed:
         raise ValueError(
-            f"{field_name} must be a loopback, private, .local, host.docker.internal, "
-            f"or CC2_ALLOWED_OUTBOUND_HOSTS address: {url!r}"
+            f"{field_name} must be a loopback, RFC1918/ULA private, *.local, host.docker.internal, "
+            f"or CC2_ALLOWED_OUTBOUND_HOSTS address (link-local and metadata IPs are blocked): {url!r}"
         )
     return clean
 
@@ -144,8 +192,12 @@ def write_secure_json(path: Path, payload: dict[str, Any]) -> None:
 class Settings:
     allowed_roots: list[Path] = field(default_factory=list)
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("DATA_DIR", "./data")).resolve())
-    uploads_converted_dir: Path = field(
-        default_factory=lambda: Path(os.environ.get("UPLOADS_CONVERTED_DIR", "/data/models/converted/uploads"))
+    uploads_converted_dir: Path | None = field(
+        default_factory=lambda: (
+            Path(os.environ["UPLOADS_CONVERTED_DIR"])
+            if os.environ.get("UPLOADS_CONVERTED_DIR", "").strip()
+            else None
+        )
     )
     manyfold_url: str = field(default_factory=lambda: os.environ.get("MANYFOLD_URL", "http://localhost:3214").rstrip("/"))
     manyfold_public_url: str = field(
@@ -165,7 +217,7 @@ class Settings:
     openwebui_api_key: str = field(default_factory=lambda: os.environ.get("OPENWEBUI_API_KEY", ""))
     ollama_text_model: str = field(default_factory=lambda: os.environ.get("OLLAMA_TEXT_MODEL", "qwen2.5-coder:14b"))
     ollama_vision_model: str = field(default_factory=lambda: os.environ.get("OLLAMA_VISION_MODEL", "qwen2.5vl:7b"))
-    workers: int = field(default_factory=lambda: int(os.environ.get("WORKERS", "4")))
+    workers: int = field(default_factory=lambda: max(1, min(32, int(os.environ.get("WORKERS", "4")))))
     ai_vision_enabled: bool = field(
         default_factory=lambda: os.environ.get("AI_VISION_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
     )
@@ -173,10 +225,24 @@ class Settings:
     max_zip_members: int = 5000
     max_zip_uncompressed_bytes: int = 4 * 1024 * 1024 * 1024  # 4 GB
     max_zip_ratio: float = 200.0
+    max_upload_bytes: int = field(default_factory=lambda: max(1, int(os.environ.get("MAX_UPLOAD_BYTES", str(512 * 1024 * 1024)))))
+    max_upload_files: int = field(default_factory=lambda: max(1, int(os.environ.get("MAX_UPLOAD_FILES", "200"))))
+    max_concurrent_uploads: int = field(default_factory=lambda: max(1, int(os.environ.get("MAX_CONCURRENT_UPLOADS", "4"))))
 
     def __post_init__(self):
+        if self.uploads_converted_dir is None:
+            if Path("/data/models").exists():
+                self.uploads_converted_dir = Path("/data/models/converted/uploads")
+            else:
+                self.uploads_converted_dir = self.data_dir / "uploads"
         if not self.allowed_roots:
-            default_raw = str(Path.cwd()) if os.name == "nt" else "/data/models:/libraries"
+            if os.name == "nt":
+                default_roots = [Path.cwd(), self.uploads_converted_dir]
+                default_raw = ";".join(str(p) for p in default_roots)
+            elif Path("/data/models").exists():
+                default_raw = "/data/models:/libraries"
+            else:
+                default_raw = f"{Path.cwd()}:{self.uploads_converted_dir}"
             raw = os.environ.get("ALLOWED_ROOTS", default_raw)
             self.allowed_roots = _parse_roots(raw)
         if self.manyfold_client_secret and not self.manyfold_secret_origin:
@@ -363,41 +429,42 @@ class Settings:
 
         Returns `(sanitized_config, manyfold_credentials_required)`.
         """
-        validated = self.validate_updates(updates)
-        existing: dict[str, Any] = {}
-        if self.runtime_config_path.exists():
-            try:
-                raw = json.loads(self.runtime_config_path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    existing = raw
-            except Exception:
-                existing = {}
+        with _CONFIG_TX_LOCK:
+            validated = self.validate_updates(updates)
+            existing: dict[str, Any] = {}
+            if self.runtime_config_path.exists():
+                try:
+                    raw = json.loads(self.runtime_config_path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        existing = raw
+                except Exception:
+                    existing = {}
 
-        # Remove any legacy openwebui_api_key from app_config.json (single source of truth is ai_config.json)
-        existing.pop("openwebui_api_key", None)
+            # Remove any legacy openwebui_api_key from app_config.json (single source of truth is ai_config.json)
+            existing.pop("openwebui_api_key", None)
 
-        prev_mf_origin = url_origin(self.manyfold_url)
-        new_mf_url = validated.get("manyfold_url")
-        mf_url_changed = bool(new_mf_url) and url_origin(new_mf_url) != prev_mf_origin
-        new_mf_secret = validated.get("manyfold_client_secret", "")
+            prev_mf_origin = url_origin(self.manyfold_url)
+            new_mf_url = validated.get("manyfold_url")
+            mf_url_changed = bool(new_mf_url) and url_origin(new_mf_url) != prev_mf_origin
+            new_mf_secret = validated.get("manyfold_client_secret", "")
 
-        for k, v in validated.items():
-            if k == "manyfold_client_secret":
-                if v:
-                    existing["manyfold_client_secret"] = v
-                    existing["manyfold_secret_origin"] = url_origin(new_mf_url or self.manyfold_url)
-                continue
-            existing[k] = v
+            for k, v in validated.items():
+                if k == "manyfold_client_secret":
+                    if v:
+                        existing["manyfold_client_secret"] = v
+                        existing["manyfold_secret_origin"] = url_origin(new_mf_url or self.manyfold_url)
+                    continue
+                existing[k] = v
 
-        mf_creds_required = False
-        if mf_url_changed and not new_mf_secret:
-            existing["manyfold_client_secret"] = ""
-            existing["manyfold_secret_origin"] = ""
-            mf_creds_required = True
+            mf_creds_required = False
+            if mf_url_changed and not new_mf_secret:
+                existing["manyfold_client_secret"] = ""
+                existing["manyfold_secret_origin"] = ""
+                mf_creds_required = True
 
-        self.apply_updates(existing)
-        write_secure_json(self.runtime_config_path, existing)
-        return self.get_sanitized_config(), mf_creds_required
+            self.apply_updates(existing)
+            write_secure_json(self.runtime_config_path, existing)
+            return self.get_sanitized_config(), mf_creds_required
 
     def get_sanitized_config(self) -> dict[str, Any]:
         sep = ";" if os.name == "nt" else ":"
@@ -413,7 +480,8 @@ class Settings:
 
         return {
             "manyfold_url": self.manyfold_url,
-            "manyfold_public_url": self.effective_manyfold_public_url(),
+            "manyfold_public_url": self.manyfold_public_url,
+            "effective_manyfold_public_url": self.effective_manyfold_public_url(),
             "manyfold_client_id": self.manyfold_client_id,
             "has_manyfold_secret": bool(self.effective_manyfold_secret()),
             "manyfold_libraries_mount": str(self.manyfold_libraries_mount),

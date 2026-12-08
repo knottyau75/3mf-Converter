@@ -24,8 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Elegoo Centauri Carbon 2 + CANVAS 3MF Converter")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_conv = sub.add_parser("convert", help="Convert a .3mf file, .zip archive, or folder")
-    p_conv.add_argument("target", help="Path to .3mf, .zip, or directory")
+    p_conv = sub.add_parser("convert", help="Convert a .3mf, .stl, .obj, .zip, .rar, or .7z file, or a folder")
+    p_conv.add_argument("target", help="Path to .3mf, .stl, .obj, .zip, .rar, .7z, or directory")
     p_conv.add_argument("--output", "-o", default="", help="Optional explicit output path for single file")
     p_conv.add_argument("--force", "-f", action="store_true", help="Force re-conversion even if '- CC2' exists")
     p_conv.add_argument("--no-recursive", action="store_true", help="Do not recurse into subdirectories")

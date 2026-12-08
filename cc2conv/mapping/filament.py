@@ -62,6 +62,11 @@ def normalize_hex_colour(col: str) -> str:
     return c.upper()
 
 
+def _has_token(text: str, token: str) -> bool:
+    """Match `token` on alphanumeric boundaries so short codes never match inside unrelated words."""
+    return bool(re.search(rf"(?<![A-Z0-9]){re.escape(token)}(?![A-Z0-9])", text))
+
+
 def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> tuple[str, str | None, list[str]]:
     """Return (base_material, subtype, warnings)."""
     warnings: list[str] = []
@@ -75,41 +80,87 @@ def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> 
 
     combined = f"{raw_type} {raw_profile} {raw_id}".upper()
 
-    # Determine base material
+    # Determine base material using token boundaries for short polymer codes
     base = "PLA"
-    if "PVA" in combined or "BVOH" in combined or "HIPS" in combined or "SUPPORT" in combined:
+    matched = False
+    if (
+        _has_token(combined, "PVA")
+        or _has_token(combined, "BVOH")
+        or _has_token(combined, "HIPS")
+        or "SUPPORT" in combined
+    ):
         base = "PLA"
         warnings.append(
             f"Soluble/dedicated support filament ({raw_profile or raw_type}) mapped to Elegoo PLA @ECC2; verify support interface settings."
         )
         return base, None, warnings
-    elif "PA612" in combined:
+    elif _has_token(combined, "PA612"):
         base = "PA612"
-    elif "PA6" in combined:
+        matched = True
+    elif _has_token(combined, "PA6"):
         base = "PA6"
-    elif any(k in combined for k in ("PAHT", "PA-CF", "NYLON", "PA12")):
+        matched = True
+    elif (
+        _has_token(combined, "PAHT")
+        or _has_token(combined, "PA-CF")
+        or _has_token(combined, "PA12")
+        or _has_token(combined, "PA")
+        or "NYLON" in combined
+    ):
         base = "PA"
-    elif "PET-CF" in combined or "PET CF" in combined:
+        matched = True
+    elif (
+        _has_token(combined, "PET-CF")
+        or _has_token(combined, "PET CF")
+        or (_has_token(combined, "PET") and (_has_token(combined, "CF") or "CARBON" in combined))
+    ):
         base = "PET"
-    elif "PETG" in combined or "PCTG" in combined:
+        matched = True
+    elif _has_token(combined, "PETG") or _has_token(combined, "PCTG"):
         base = "PETG"
-    elif "ASA" in combined:
-        base = "ASA"
-    elif "ABS" in combined:
-        base = "ABS"
-    elif "PC" in combined or "POLYCARBONATE" in combined:
+        matched = True
+    elif (
+        (_has_token(combined, "PC") and _has_token(combined, "ABS"))
+        or _has_token(combined, "PCABS")
+        or _has_token(combined, "ABSPC")
+    ):
+        # Deliberate blend choice: PC-ABS / ABS-PC maps to PC (higher thermal profile in ECC2_TAXONOMY).
         base = "PC"
-    elif "TPU" in combined or "TPE" in combined or "FLEX" in combined:
+        matched = True
+    elif _has_token(combined, "ASA"):
+        base = "ASA"
+        matched = True
+    elif _has_token(combined, "ABS"):
+        base = "ABS"
+        matched = True
+    elif _has_token(combined, "PC") or "POLYCARBONATE" in combined:
+        base = "PC"
+        matched = True
+    elif _has_token(combined, "TPU") or _has_token(combined, "TPE") or "FLEX" in combined:
         base = "TPU"
-    elif "PLA" in combined:
+        matched = True
+    elif _has_token(combined, "PLA"):
         base = "PLA"
+        matched = True
+
+    if not matched:
+        raw_label = raw_type.strip() or raw_profile.strip() or raw_id.strip() or "Unknown"
+        warnings.append(
+            f"Unsupported/unknown material '{raw_label}' mapped to Elegoo PLA Basic @ECC2; verify temperatures and flow."
+        )
 
     # Determine subtype
     sub: str | None = None
     if base == "PLA":
-        if "CF" in combined or "CARBON" in combined:
+        if _has_token(combined, "CF") or "CARBON" in combined:
             sub = "CF"
-        elif "SILK" in combined or "DUAL" in combined or "TRI" in combined or "METAL" in combined:
+        elif (
+            "SILK" in combined
+            or _has_token(combined, "DUAL")
+            or _has_token(combined, "TRI")
+            or "TRICOLOR" in combined
+            or "METAL" in combined
+        ):
             sub = "Silk"
         elif "MATTE" in combined or "POLYTERRA" in combined:
             sub = "Matte"
@@ -125,22 +176,22 @@ def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> 
             sub = "Glow"
         elif "TRANSLUCENT" in combined or "TRANSPARENT" in combined or "CLEAR" in combined:
             sub = "Translucent"
-        elif "RAPID" in combined or "HIGH SPEED" in combined or "HF" in combined or "HYPER" in combined:
+        elif "RAPID" in combined or "HIGH SPEED" in combined or _has_token(combined, "HF") or "HYPER" in combined:
             sub = "Rapid"
-        elif "PRO" in combined:
+        elif _has_token(combined, "PRO"):
             sub = "PRO"
-        elif "PLA+" in combined or "PLUS" in combined or "TOUGH" in combined:
+        elif bool(re.search(r"(?<![A-Z0-9])PLA\+", combined)) or _has_token(combined, "PLUS") or "TOUGH" in combined:
             sub = "Plus"
-        elif "BASIC" in combined or "BBL" in combined or "BAMBU" in combined:
+        elif "BASIC" in combined or _has_token(combined, "BBL") or "BAMBU" in combined:
             sub = "Basic"
         else:
             sub = "Basic"
     elif base == "PETG":
-        if "CF" in combined or "CARBON" in combined:
+        if _has_token(combined, "CF") or "CARBON" in combined:
             sub = "CF"
-        elif "GF" in combined or "GLASS" in combined:
+        elif _has_token(combined, "GF") or "GLASS" in combined:
             sub = "GF"
-        elif "HF" in combined:
+        elif _has_token(combined, "HF"):
             sub = "HF"
         elif "RAPID" in combined or "HIGH SPEED" in combined or "HYPER" in combined:
             sub = "Rapid"
@@ -148,20 +199,20 @@ def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> 
             sub = "Translucent"
         elif "GLITTER" in combined or "SPARKLE" in combined:
             sub = "Glitter"
-        elif "PRO" in combined or "TOUGH" in combined:
+        elif _has_token(combined, "PRO") or "TOUGH" in combined:
             sub = "PRO"
     elif base in ("ABS", "ASA", "PA", "PA6", "PA612", "PET"):
-        if "CF" in combined or "CARBON" in combined or base in ("PA", "PA6", "PA612", "PET"):
+        if _has_token(combined, "CF") or "CARBON" in combined or base in ("PA", "PA6", "PA612", "PET"):
             sub = "CF"
     elif base == "PC":
-        if "FR" in combined:
+        if _has_token(combined, "FR"):
             sub = "FR"
     elif base == "TPU":
-        if "72D" in combined or "AMS" in combined:
+        if _has_token(combined, "72D") or _has_token(combined, "AMS"):
             sub = "72D"
         elif "RAPID" in combined or "HIGH SPEED" in combined:
             sub = "Rapid"
-        if "85A" in combined or "90A" in combined:
+        if _has_token(combined, "85A") or _has_token(combined, "90A"):
             warnings.append(
                 f"Soft TPU ({raw_profile or raw_type}) mapped to Elegoo TPU 95A @ECC2; feed directly bypassing CANVAS."
             )

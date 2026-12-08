@@ -652,7 +652,7 @@
             Drop <code>.3mf</code>, <code>.stl</code>, or <code>.obj</code> files, <code>.zip</code> / <code>.rar</code> / <code>.7z</code> archives, or a folder.
             <code>.3mf</code> outputs save as <code>- CC2.3mf</code> / <code>- CC2.zip</code>; meshes and STL-only archives prepare for Manyfold.
           </p>
-          <button type="button" class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()" aria-label="Choose or drop files to convert">
+          <button type="button" class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
             <svg class="icon-svg lg" style="color:var(--accent); margin-bottom:8px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <div style="font-weight:600; margin-bottom:4px;">Drop .3mf, .stl, .obj, .zip, .rar, or .7z files here</div>
             <div style="font-size:12px; color:var(--text-muted);">or click to choose files from your computer</div>
@@ -775,10 +775,11 @@
         <h2>
           <span>Manyfold Metadata Review</span>
           <div style="display:flex; gap:8px; align-items:center; font-size:12px; font-weight:normal; flex-wrap:wrap;">
-            <span class="badge high">High (3MF / datapackage)</span>
-            <span class="badge medium">Medium (README / Path)</span>
+            <span class="badge high">3MF / datapackage</span>
+            <span class="badge medium">README / Path</span>
             <span class="badge ai">AI Suggestion</span>
-            <a class="btn secondary" href="{{ manyfold_public_url }}" target="_blank" rel="noopener noreferrer">Open Manyfold</a>
+            <span class="badge empty">Missing</span>
+            <a class="btn secondary" id="btn-open-manyfold" href="{{ manyfold_public_url }}" target="_blank" rel="noopener noreferrer">Open Manyfold</a>
           </div>
         </h2>
         <p id="manyfold-ai-note" role="status" aria-live="polite" style="font-size:13px; color:var(--text-muted); margin-top:0;">
@@ -842,8 +843,8 @@
             <input type="text" id="cfg-mf-url" placeholder="http://localhost:3214" />
           </div>
           <div class="form-group">
-            <label>Manyfold Public Browser URL</label>
-            <input type="text" id="cfg-mf-public-url" placeholder="http://localhost:3214" />
+            <label>Manyfold Public Browser URL (leave blank to use Internal URL)</label>
+            <input type="text" id="cfg-mf-public-url" placeholder="Leave blank to use Internal URL" />
           </div>
           <div class="form-group">
             <label>OAuth Client ID</label>
@@ -1061,7 +1062,8 @@
         const mfTxt = document.getElementById('txt-manyfold');
         if (d.manyfold && d.manyfold.online) {
           mfDot.className = 'dot ok';
-          mfTxt.innerHTML = `Manyfold: <strong>Online (${d.manyfold.total_models} models)</strong>`;
+          const mfCount = Number(d.manyfold.total_models) || 0;
+          mfTxt.innerHTML = `Manyfold: <strong>Online (${mfCount} models)</strong>`;
         } else {
           mfDot.className = 'dot err';
           mfTxt.textContent = 'Manyfold: Offline';
@@ -1181,9 +1183,14 @@
       if (d.config) {
         document.getElementById('cfg-mf-secret-badge').textContent = d.config.has_manyfold_secret ? '(Saved)' : '(Not set)';
         document.getElementById('cfg-ai-key-badge').textContent = d.config.has_openwebui_api_key ? '(Saved)' : '(Not set)';
+        const openMfLink = document.getElementById('btn-open-manyfold');
+        if (openMfLink && d.config.effective_manyfold_public_url) {
+          openMfLink.href = d.config.effective_manyfold_public_url;
+        }
       }
+      const mfCount = Number(d.manyfold && d.manyfold.total_models) || 0;
       const mfMsg = (d.manyfold && d.manyfold.online)
-        ? `Manyfold: Online (${d.manyfold.total_models} models)`
+        ? `Manyfold: Online (${mfCount} models)`
         : `Manyfold: ${escapeHtml((d.manyfold && d.manyfold.error) || 'Offline')}`;
       const aiMsg = (d.ai_server && d.ai_server.online)
         ? `AI: Online (${(d.ai_server.models || []).length} models)`
@@ -1199,7 +1206,8 @@
       const res = await fetch('/api/manyfold/test', { method: 'POST' });
       const d = await res.json();
       if (d.online) {
-        st.innerHTML = `<span style="color:var(--green);">✅ Manyfold Online! (${d.total_models} models)</span>`;
+        const mfCount = Number(d.total_models) || 0;
+        st.innerHTML = `<span style="color:var(--green);">✅ Manyfold Online! (${mfCount} models)</span>`;
       } else {
         st.innerHTML = `<span style="color:var(--red);">❌ Manyfold Offline: ${escapeHtml(d.error || 'Connection failed')}</span>`;
       }
@@ -1622,6 +1630,10 @@
         body: JSON.stringify({paths: selectedPaths, use_ai: true, use_ai_images: document.getElementById('use-image-hints')?.checked ?? false})
       });
       const d = await res.json();
+      if (!res.ok) {
+        container.innerHTML = `<div style="padding:16px; color:var(--red);">Error: ${escapeHtml(d.detail || 'Failed to prepare Manyfold packages')}</div>`;
+        return;
+      }
       if (d.collections) manyfoldCollections = d.collections;
       if (d.creators) manyfoldCreators = d.creators;
       if (d.tags) manyfoldTags = d.tags;
@@ -1633,10 +1645,10 @@
 
     function badgeForConfidence(conf, src) {
       const labels = {
-        high: '🟢 3MF / datapackage',
-        medium: '🟡 README / Path',
-        ai: '🟣 AI Guess',
-        empty: '🔴 Missing — Please Fill'
+        high: '3MF / datapackage',
+        medium: 'README / Path',
+        ai: 'AI Suggestion',
+        empty: 'Missing'
       };
       return `<span class="badge ${conf || 'empty'}">${labels[conf] || src}</span>`;
     }
@@ -1947,20 +1959,31 @@
         file_paths: files
       };
 
-      const res = await fetch('/api/manyfold/upload', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        statusEl.innerHTML = `<span class="badge failed">Error: ${escapeHtml(err.detail || 'Upload failed')}</span>`;
+      try {
+        const res = await fetch('/api/manyfold/upload', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          const detail = err.detail;
+          if (detail && typeof detail === 'object' && detail.model_id) {
+            document.getElementById(`pkg-existing-${pIdx}`).value = detail.model_id;
+            statusEl.innerHTML = `<span class="badge failed">Partial upload (model #${escapeHtml(detail.model_id)} created): ${escapeHtml(detail.message || 'Retry to resume')}</span>`;
+          } else {
+            statusEl.innerHTML = `<span class="badge failed">Error: ${escapeHtml((typeof detail === 'string' ? detail : '') || 'Upload failed')}</span>`;
+          }
+          return;
+        }
+        const d = await res.json();
+        statusEl.innerHTML = `<a class="btn" href="${escapeHtml(d.model_url)}" target="_blank">✅ Uploaded! View in Manyfold ↗</a> <span style="font-size:12px; color:var(--muted); margin-left:6px;">(Cleared from App)</span>`;
+        refreshStatus();
+      } catch (e) {
+        statusEl.innerHTML = `<span class="badge failed">Network error: ${escapeHtml(e?.message || String(e))}</span>`;
+      } finally {
         btn.disabled = false;
-        return;
       }
-      const d = await res.json();
-      statusEl.innerHTML = `<a class="btn" href="${escapeHtml(d.model_url)}" target="_blank">✅ Uploaded! View in Manyfold ↗</a> <span style="font-size:12px; color:var(--muted); margin-left:6px;">(Cleared from App)</span>`;
-      refreshStatus();
       loadJobs();
     }
 

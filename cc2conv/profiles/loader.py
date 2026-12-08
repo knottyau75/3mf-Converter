@@ -236,3 +236,7 @@ def get_per_filament_keys() -> set[str]:
 
 def get_source_filament_lookup() -> dict[str, dict[str, str]]:
     return load_bundle().get("source_filament_ids", {})
+
+
+def get_elegoo_version() -> str:
+    return str(load_bundle().get("elegoo_version", "1.5.3.5"))

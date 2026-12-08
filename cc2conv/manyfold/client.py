@@ -26,6 +26,23 @@ def _slugify_manyfold(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", ascii_str.lower()).strip("-")
 
 
+class ManyfoldPartialUploadError(RuntimeError):
+    """Raised when Manyfold model creation succeeded but a follow-up step failed."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        model_id: str,
+        completed_steps: list[str],
+        upstream_status: int = 502,
+    ) -> None:
+        super().__init__(message)
+        self.model_id = model_id
+        self.completed_steps = completed_steps
+        self.upstream_status = upstream_status
+
+
 class ManyfoldClient:
     def __init__(
         self,
@@ -43,6 +60,9 @@ class ManyfoldClient:
         )
         self._token: str = ""
         self._token_expiry: float = 0.0
+        self._token_origin: str = url_origin(self.base_url)
+        self._token_generation: int = 0
+        self._config_generation: int = 0
         # asyncio locks are bound to the loop that first awaits them, and this client can be used from
         # more than one loop over its lifetime (e.g. TestClient), so keep one lock per running loop.
         self._token_locks: dict[int, asyncio.Lock] = {}
@@ -64,16 +84,27 @@ class ManyfoldClient:
             self.client_id = new_id
             self.client_secret = new_sec
             self.secret_origin = new_origin
+            self._config_generation += 1
             self._token = ""
             self._token_expiry = 0.0
+            self._token_origin = ""
+            self._token_generation = -1
             self._named_cache.clear()
 
     def _token_lock(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
         return self._token_locks.setdefault(id(loop), asyncio.Lock())
 
+    def _has_valid_cached_token(self) -> bool:
+        return (
+            bool(self._token)
+            and time.time() < self._token_expiry - 60
+            and self._token_generation == self._config_generation
+            and self._token_origin == url_origin(self.base_url)
+        )
+
     async def get_token(self) -> str:
-        if self._token and time.time() < self._token_expiry - 60:
+        if self._has_valid_cached_token():
             return self._token
         if not self.client_id or not self.client_secret:
             raise RuntimeError("Manyfold OAuth client_id / client_secret are not configured.")
@@ -81,38 +112,56 @@ class ManyfoldClient:
             raise RuntimeError("Manyfold OAuth credentials must be re-entered for this Manyfold URL.")
         async with self._token_lock():
             # Re-check inside the lock: a concurrent caller may have refreshed the token while we waited
-            if self._token and time.time() < self._token_expiry - 60:
+            if self._has_valid_cached_token():
                 return self._token
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            req_url = self.base_url
+            req_origin = url_origin(req_url)
+            req_gen = self._config_generation
+            req_cid = self.client_id
+            req_csec = self.client_secret
+            if not req_cid or not req_csec:
+                raise RuntimeError("Manyfold OAuth client_id / client_secret are not configured.")
+            if self.secret_origin and url_origin(self.secret_origin) != req_origin:
+                raise RuntimeError("Manyfold OAuth credentials must be re-entered for this Manyfold URL.")
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
                 resp = await client.post(
-                    f"{self.base_url}/oauth/token",
+                    f"{req_url}/oauth/token",
                     data={
                         "grant_type": "client_credentials",
-                        "client_id": self.client_id,
-                        "client_secret": self.client_secret,
+                        "client_id": req_cid,
+                        "client_secret": req_csec,
                         "scope": os.environ.get("MANYFOLD_OAUTH_SCOPES", "public read write upload"),
                     },
                 )
                 resp.raise_for_status()
                 data = resp.json()
+                if self._config_generation != req_gen or url_origin(self.base_url) != req_origin:
+                    raise RuntimeError("Manyfold configuration changed while refreshing OAuth token.")
                 self._token = data["access_token"]
                 self._token_expiry = time.time() + float(data.get("expires_in", 3600))
+                self._token_origin = req_origin
+                self._token_generation = req_gen
                 return self._token
 
     async def check_connection(self) -> dict[str, Any]:
         try:
             tok = await self.get_token()
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
                 resp = await client.get(
                     f"{self.base_url}/models",
                     headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0},
                 )
                 resp.raise_for_status()
                 body = resp.json()
+                raw_total = body.get("totalItems", 0)
+                try:
+                    total_models = max(0, int(raw_total))
+                except (TypeError, ValueError):
+                    total_models = 0
                 return {
                     "online": True,
                     "url": self.base_url,
-                    "total_models": body.get("totalItems", 0),
+                    "total_models": total_models,
                 }
         except Exception as exc:
             return {"online": False, "url": self.base_url, "error": str(exc)}
@@ -130,7 +179,7 @@ class ManyfoldClient:
 
         tok = await self.get_token()
         items_by_id: dict[str, dict[str, str]] = {}
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
             page = 1
             while page <= 100:
                 resp = await client.get(
@@ -212,7 +261,7 @@ class ManyfoldClient:
                 return item["id"]
 
         tok = await self.get_token()
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
             if slug:
                 chk = await client.get(
                     f"{self.base_url}/{resource}/{slug}",
@@ -314,6 +363,32 @@ class ManyfoldClient:
                     tags.append({"name": k, "count": cnt})
         return tags
 
+    def invalidate_token(self) -> None:
+        self._token = ""
+        self._token_expiry = 0.0
+        self._token_origin = ""
+        self._token_generation = -1
+
+    async def _request_with_auth_retry(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        tok = await self.get_token()
+        req_headers = dict(headers or {})
+        req_headers["Authorization"] = f"Bearer {tok}"
+        resp = await getattr(client, method)(url, headers=req_headers, **kwargs)
+        if resp.status_code == 401:
+            self.invalidate_token()
+            tok = await self.get_token()
+            req_headers["Authorization"] = f"Bearer {tok}"
+            resp = await getattr(client, method)(url, headers=req_headers, **kwargs)
+        return resp
+
     async def tus_upload_file(self, file_path: Path | str, filename: str | None = None) -> dict[str, Any]:
         """
         Upload a binary file to Manyfold's `/upload` endpoint via Tus 1.0.0 protocol.
@@ -333,13 +408,13 @@ class ManyfoldClient:
         b64_type = base64.b64encode(mime_type.encode("utf-8")).decode("ascii")
         tus_meta = f"filename {b64_name},filetype {b64_type}"
 
-        tok = await self.get_token()
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=False) as client:
             # 1. Create Tus upload resource
-            create_resp = await client.post(
+            create_resp = await self._request_with_auth_retry(
+                client,
+                "post",
                 f"{self.base_url}/upload",
                 headers={
-                    "Authorization": f"Bearer {tok}",
                     "Tus-Resumable": "1.0.0",
                     "Upload-Length": str(size),
                     "Upload-Metadata": tus_meta,
@@ -365,10 +440,11 @@ class ManyfoldClient:
                     chunk = await asyncio.to_thread(f.read, chunk_size)
                     if not chunk:
                         break
-                    patch_resp = await client.patch(
+                    patch_resp = await self._request_with_auth_retry(
+                        client,
+                        "patch",
                         upload_url,
                         headers={
-                            "Authorization": f"Bearer {tok}",
                             "Tus-Resumable": "1.0.0",
                             "Upload-Offset": str(offset),
                             "Content-Type": "application/offset+octet-stream",
@@ -422,17 +498,27 @@ class ManyfoldClient:
         if not uploaded_files and not existing_model_id:
             raise ValueError("No valid files selected for upload to Manyfold")
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        completed_steps: list[str] = ["tus_upload"] if uploaded_files else []
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
             model_id = existing_model_id
             if model_id:
                 # Add any uploaded files to existing model
                 if uploaded_files:
-                    resp = await client.post(
+                    resp = await self._request_with_auth_retry(
+                        client,
+                        "post",
                         f"{self.base_url}/models/{model_id}/model_files",
-                        headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
+                        headers={"Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
                         json={"files": uploaded_files},
                     )
-                    resp.raise_for_status()
+                    if resp.status_code >= 400:
+                        raise ManyfoldPartialUploadError(
+                            f"Manyfold rejected attaching files to existing model (HTTP {resp.status_code}): {resp.text}",
+                            model_id=model_id,
+                            completed_steps=completed_steps,
+                            upstream_status=resp.status_code,
+                        )
+                    completed_steps.append("attach_files")
             else:
                 # Create new model via POST /models with the primary file first (prevents multi-archive auto-split)
                 create_payload: dict[str, Any] = {
@@ -449,9 +535,11 @@ class ManyfoldClient:
                 if license_spdx:
                     create_payload["spdx:license"] = {"@type": "spdx:License", "licenseId": license_spdx}
 
-                c_resp = await client.post(
+                c_resp = await self._request_with_auth_retry(
+                    client,
+                    "post",
                     f"{self.base_url}/models",
-                    headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
+                    headers={"Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
                     json=create_payload,
                 )
                 if c_resp.status_code >= 400:
@@ -460,7 +548,6 @@ class ManyfoldClient:
                 if "/models/" in loc:
                     model_id = loc.rstrip("/").split("/models/")[-1].split("/")[0]
                 if not model_id:
-                    # Fall back to identifiers in the response body before giving up
                     try:
                         created = c_resp.json()
                     except Exception:
@@ -472,21 +559,26 @@ class ManyfoldClient:
                         elif body_id:
                             model_id = body_id.rstrip("/").split("/")[-1]
                 if not model_id:
-                    # Without an ID we cannot attach extra files or PATCH metadata, and the caller
-                    # would otherwise delete the staged uploads believing the model was created.
                     raise ValueError("Manyfold model creation response did not include a model ID or Location header")
+                completed_steps.append("create_model")
 
                 # Attach any additional files (e.g. both original .zip and - CC2.zip) to the same model
                 if model_id and len(uploaded_files) > 1:
-                    mf_resp = await client.post(
+                    mf_resp = await self._request_with_auth_retry(
+                        client,
+                        "post",
                         f"{self.base_url}/models/{model_id}/model_files",
-                        headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
+                        headers={"Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
                         json={"files": uploaded_files[1:]},
                     )
                     if mf_resp.status_code >= 400:
-                        raise ValueError(
-                            f"Manyfold rejected attaching extra files (HTTP {mf_resp.status_code}): {mf_resp.text}"
+                        raise ManyfoldPartialUploadError(
+                            f"Manyfold rejected attaching extra files (HTTP {mf_resp.status_code}): {mf_resp.text}",
+                            model_id=model_id,
+                            completed_steps=completed_steps,
+                            upstream_status=mf_resp.status_code,
                         )
+                    completed_steps.append("attach_extra_files")
 
             # Follow-up PATCH /models/{model_id} to set description, links, collection, creator, tags, license
             if model_id:
@@ -500,18 +592,30 @@ class ManyfoldClient:
                     patch_payload["links"] = [{"url": source_url}]
                 if creator_uri:
                     patch_payload["creator"] = {"@id": creator_uri, "@type": "Organization"}
+                if collection_uri:
+                    patch_payload["isPartOf"] = [{"@id": collection_uri, "@type": "Collection"}]
+                elif existing_model_id:
+                    patch_payload["isPartOf"] = []
                 if tags is not None:
                     patch_payload["keywords"] = tags
                 if license_spdx:
                     patch_payload["spdx:license"] = {"@type": "spdx:License", "licenseId": license_spdx}
 
-                p_resp = await client.patch(
+                p_resp = await self._request_with_auth_retry(
+                    client,
+                    "patch",
                     f"{self.base_url}/models/{model_id}",
-                    headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
+                    headers={"Accept": ACCEPT_V0, "Content-Type": ACCEPT_V0},
                     json=patch_payload,
                 )
                 if p_resp.status_code >= 400:
-                    raise ValueError(f"Manyfold rejected metadata update (HTTP {p_resp.status_code}): {p_resp.text}")
+                    raise ManyfoldPartialUploadError(
+                        f"Manyfold rejected metadata update (HTTP {p_resp.status_code}): {p_resp.text}",
+                        model_id=model_id,
+                        completed_steps=completed_steps,
+                        upstream_status=p_resp.status_code,
+                    )
+                completed_steps.append("patch_metadata")
 
         pub_url = settings.effective_manyfold_public_url()
         return {

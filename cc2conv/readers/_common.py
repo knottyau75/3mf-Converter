@@ -1,0 +1,129 @@
+"""Shared XML, OPC, unit-scaling, transform, and filament-usage helpers for 3MF readers."""
+
+from __future__ import annotations
+
+from typing import Iterable
+from lxml import etree
+
+from cc2conv.model.project import ProjectIR
+
+NS_CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+NS_P = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+
+UNIT_TO_MM: dict[str, float] = {
+    "micron": 0.001,
+    "millimeter": 1.0,
+    "centimeter": 10.0,
+    "inch": 25.4,
+    "foot": 304.8,
+    "meter": 1000.0,
+}
+
+
+class OpcIndex:
+    """Case-insensitive lookup table for 3MF/OPC archive member paths."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self.names: list[str] = list(names)
+        self.name_set: set[str] = set(self.names)
+        self._by_lower: dict[str, str] = {}
+        for n in self.names:
+            key = n.lstrip("/").lower()
+            if key not in self._by_lower:
+                self._by_lower[key] = n
+
+    def resolve(self, path: str) -> str | None:
+        norm = (path or "").lstrip("/")
+        if not norm:
+            return None
+        if norm in self.name_set:
+            return norm
+        return self._by_lower.get(norm.lower())
+
+    def has(self, path: str) -> bool:
+        return self.resolve(path) is not None
+
+
+def parse_xml_strict(raw: bytes, label: str = "XML") -> etree._Element:
+    """Parse XML strictly (no recovery on truncation/syntax errors, no entity expansion, no network)."""
+    parser = etree.XMLParser(recover=False, resolve_entities=False, no_network=True)
+    try:
+        return etree.fromstring(raw, parser=parser)
+    except etree.XMLSyntaxError as exc:
+        raise ValueError(f"Malformed {label}: {exc}") from exc
+
+
+def get_unit_scale(root_el: etree._Element) -> float:
+    """Return multiplier to convert `<model unit="...">` coordinates and translations to millimeters."""
+    raw_unit = (root_el.get("unit") or "millimeter").strip().lower()
+    if raw_unit not in UNIT_TO_MM:
+        raise ValueError(f"Unsupported 3MF model unit: {raw_unit!r}")
+    return UNIT_TO_MM[raw_unit]
+
+
+def parse_transform_3x4(t_str: str, default_tx: float = 0.0, default_ty: float = 0.0) -> list[float]:
+    parts = [float(x) for x in (t_str or "").split() if x]
+    if len(parts) == 12:
+        return parts
+    return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, default_tx, default_ty, 0.0]
+
+
+def format_transform_3x4(m: list[float]) -> str:
+    return " ".join(f"{v:.6f}".rstrip("0").rstrip(".") if abs(v) >= 1e-9 else "0" for v in m)
+
+
+def scale_transform_translation(t_str: str, scale: float) -> str:
+    if abs(scale - 1.0) < 1e-12:
+        return t_str
+    m = parse_transform_3x4(t_str)
+    m[9] *= scale
+    m[10] *= scale
+    m[11] *= scale
+    return format_transform_3x4(m)
+
+
+def compose_transform_3x4(parent_tr: str, child_tr: str) -> str:
+    """Compose `child_tr` followed by `parent_tr` in 3MF row-vector convention (`p * M_child * M_parent`)."""
+    p = parse_transform_3x4(parent_tr)
+    c = parse_transform_3x4(child_tr)
+    out = [0.0] * 12
+    for r in range(3):
+        for col in range(3):
+            out[r * 3 + col] = c[r * 3 + 0] * p[0 + col] + c[r * 3 + 1] * p[3 + col] + c[r * 3 + 2] * p[6 + col]
+    for col in range(3):
+        out[9 + col] = c[9] * p[0 + col] + c[10] * p[3 + col] + c[11] * p[6 + col] + p[9 + col]
+    return format_transform_3x4(out)
+
+
+def _extruder_from_paint_nibble(nibble: str) -> int | None:
+    s = (nibble or "").strip()
+    if not s:
+        return None
+    if s == "4":
+        return 1
+    if s == "8":
+        return 2
+    if s.upper().endswith("C") and len(s) >= 2:
+        try:
+            return int(s[:-1], 16) + 3
+        except ValueError:
+            return None
+    return None
+
+
+def compute_used_extruders(ir: ProjectIR) -> set[int]:
+    """Derive 1-based filament slot indices actually referenced by objects, parts, or painted triangles."""
+    used: set[int] = set()
+    for obj in ir.objects:
+        if obj.extruder >= 1:
+            used.add(obj.extruder)
+        for pt in obj.parts:
+            if pt.extruder >= 1:
+                used.add(pt.extruder)
+            for tri in pt.triangles:
+                pc = tri.get("paint_color")
+                if pc:
+                    ext = _extruder_from_paint_nibble(str(pc))
+                    if ext is not None:
+                        used.add(ext)
+    return used

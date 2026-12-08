@@ -195,6 +195,13 @@ def main():
         "source_filament_ids": source_filament_id_map,
     }
 
+    if not machine_flat or not process_presets or not filament_presets:
+        raise SystemExit(
+            "Refusing to overwrite cc2_profiles_bundle.json: missing ElegooSlicer/OrcaSlicer profile data "
+            f"(machine={len(machine_flat)} keys, processes={len(process_presets)}, filaments={len(filament_presets)}). "
+            "Set ELEGOO_KEYS_FILE or install ElegooSlicer/OrcaSlicer profiles before regenerating."
+        )
+
     out_file = OUT_DIR / "cc2_profiles_bundle.json"
     out_file.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
     print(f"Wrote {out_file} ({out_file.stat().st_size:,} bytes)")

@@ -38,10 +38,18 @@ def _validate_archive_entries(entries: list[tuple[str, int, int, bool]]) -> None
     if len(entries) > settings.max_zip_members:
         raise ValueError(f"Archive exceeds maximum member count ({len(entries)} > {settings.max_zip_members})")
     total_uncompressed = 0
+    seen_norm: dict[str, str] = {}
+    seen_case: dict[str, str] = {}
     for fname, fsize, csize, encrypted in entries:
         if encrypted:
             raise ValueError(f"Archive is password-protected or encrypted ({fname})")
-        _validate_member_path(fname)
+        norm = _validate_member_path(fname)
+        if norm in seen_norm:
+            raise ValueError(f"Duplicate archive path: {fname!r} collides with {seen_norm[norm]!r}")
+        if norm.lower() in seen_case:
+            raise ValueError(f"Case-colliding archive path: {fname!r} collides with {seen_case[norm.lower()]!r}")
+        seen_norm[norm] = fname
+        seen_case[norm.lower()] = fname
         total_uncompressed += max(0, fsize)
         if total_uncompressed > settings.max_zip_uncompressed_bytes:
             raise ValueError("Archive uncompressed size exceeds safety limit (4 GB)")
@@ -66,6 +74,50 @@ def list_archive_entries(archive_path: Path) -> list[str]:
     return []
 
 
+def collect_safe_extracted_files(dest_dir: Path) -> list[tuple[str, Path]]:
+    """
+    Walk `dest_dir` without following symlinks, rejecting any symlink entry or any path whose
+    resolved target escapes `dest_dir`. Returns sorted `(relative_posix_path, file_path)` pairs.
+    """
+    root = dest_dir.resolve()
+    extracted: list[tuple[str, Path]] = []
+
+    for dirpath, dirnames, filenames in os.walk(dest_dir, followlinks=False):
+        cur_dir = Path(dirpath)
+        for dname in dirnames:
+            dpath = cur_dir / dname
+            rel_d = dpath.relative_to(dest_dir).as_posix()
+            if dpath.is_symlink():
+                raise ValueError(f"Refusing symlink directory in archive: {rel_d}")
+            try:
+                d_res = dpath.resolve()
+            except OSError as exc:
+                raise ValueError(f"Unresolvable extracted directory in archive: {rel_d}") from exc
+            if not d_res.is_relative_to(root):
+                raise ValueError(f"Extracted directory escapes destination: {rel_d}")
+
+        for fname in filenames:
+            fpath = cur_dir / fname
+            rel = fpath.relative_to(dest_dir).as_posix()
+            if fpath.is_symlink():
+                raise ValueError(f"Refusing symlink file in archive: {rel}")
+            try:
+                f_res = fpath.resolve()
+            except OSError as exc:
+                raise ValueError(f"Unresolvable extracted file in archive: {rel}") from exc
+            if not f_res.is_relative_to(root):
+                raise ValueError(f"Extracted file escapes destination: {rel}")
+            if not fpath.is_file():
+                continue
+            low = rel.lower()
+            if "/__macosx/" in low or low.startswith("__macosx/"):
+                continue
+            extracted.append((rel, fpath))
+
+    extracted.sort(key=lambda item: item[0])
+    return extracted
+
+
 def extract_archive_safely(archive_path: Path, dest_dir: Path) -> list[tuple[str, Path]]:
     """
     Validate and extract a `.zip`, `.rar`, or `.7z` archive into `dest_dir`.
@@ -80,6 +132,8 @@ def extract_archive_safely(archive_path: Path, dest_dir: Path) -> list[tuple[str
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
+                    if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                        raise ValueError(f"Refusing symlink in ZIP archive: {info.filename}")
                     encrypted = bool(info.flag_bits & 0x1)
                     entries.append((info.filename, info.file_size, info.compress_size, encrypted))
                 _validate_archive_entries(entries)
@@ -105,6 +159,8 @@ def extract_archive_safely(archive_path: Path, dest_dir: Path) -> list[tuple[str
                 if sz.needs_password():
                     raise ValueError("7-Zip archive is password-protected")
                 for info in sz.list():
+                    if bool(getattr(info, "is_symlink", False)):
+                        raise ValueError(f"Refusing symlink in 7-Zip archive: {info.filename}")
                     if info.is_directory:
                         continue
                     entries.append(
@@ -128,6 +184,9 @@ def extract_archive_safely(archive_path: Path, dest_dir: Path) -> list[tuple[str
                 if rf.needs_password():
                     raise ValueError("RAR archive is password-protected")
                 for info in rf.infolist():
+                    is_sym = getattr(info, "is_symlink", None)
+                    if callable(is_sym) and is_sym():
+                        raise ValueError(f"Refusing symlink in RAR archive: {info.filename}")
                     if info.is_dir():
                         continue
                     entries.append(
@@ -149,16 +208,7 @@ def extract_archive_safely(archive_path: Path, dest_dir: Path) -> list[tuple[str
     else:
         raise ValueError(f"Unsupported archive format: {ext}")
 
-    extracted: list[tuple[str, Path]] = []
-    for p in sorted(dest_dir.rglob("*")):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(dest_dir).as_posix()
-        low = rel.lower()
-        if "/__macosx/" in low or low.startswith("__macosx/"):
-            continue
-        extracted.append((rel, p))
-    return extracted
+    return collect_safe_extracted_files(dest_dir)
 
 
 def convert_archive(
@@ -248,7 +298,7 @@ def convert_archive(
 
                 if low_name.endswith(".3mf") and not is_already_cc2_filename(Path(rel_name)):
                     conv_3mf = tmp_root / "out - CC2.3mf"
-                    rep = convert_single_3mf(member_path, conv_3mf, force=True)
+                    rep = convert_single_3mf(member_path, conv_3mf, force=force)
                     rep.source_file = f"{src_p}::{rel_name}"
                     p_rel = Path(rel_name)
                     base_stem = p_rel.name[:-10] if p_rel.name.lower().endswith(".gcode.3mf") else p_rel.stem
@@ -265,7 +315,7 @@ def convert_archive(
 
                 elif m_ext in ARCHIVE_EXTS and not is_already_cc2_filename(Path(rel_name)):
                     nested_out = tmp_root / f"nested_{depth}_out.zip"
-                    sub_reps = convert_archive(member_path, nested_out, force=True, depth=depth + 1)
+                    sub_reps = convert_archive(member_path, nested_out, force=force, depth=depth + 1)
                     nested_had_conv = any(r.status == "converted" for r in sub_reps)
                     for sr in sub_reps:
                         sr.source_file = f"{src_p}::{rel_name} -> {Path(sr.source_file).name}"

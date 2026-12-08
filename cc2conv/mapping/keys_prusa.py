@@ -68,6 +68,9 @@ def translate_prusa_ini(ini_dict: dict[str, str]) -> dict[str, Any]:
             continue
         if pk == "external_perimeters_first":
             out[ok] = "outer wall/inner wall" if pv in ("1", "true") else "inner wall/outer wall"
+        elif pk == "support_material_auto":
+            if "support_type" not in out:
+                out["support_type"] = "normal(auto)" if pv.lower() in ("1", "true") else "normal(manual)"
         elif pk == "support_material_style":
             if "organic" in pv.lower() or "tree" in pv.lower():
                 out["support_type"] = "tree(auto)"
@@ -76,10 +79,16 @@ def translate_prusa_ini(ini_dict: dict[str, str]) -> dict[str, Any]:
                 out["support_type"] = "normal(auto)"
                 out["support_style"] = "grid"
         elif pk == "ironing":
-            if pv in ("1", "true"):
+            if pv.lower() in ("1", "true"):
                 out["ironing_type"] = ini_dict.get("ironing_type", "top")
             else:
                 out["ironing_type"] = "no ironing"
+        elif pk == "ironing_type":
+            ironing_flag = ini_dict.get("ironing", "").strip().lower()
+            if ironing_flag in ("0", "false"):
+                out["ironing_type"] = "no ironing"
+            else:
+                out["ironing_type"] = pv
         elif pk == "brim_width":
             try:
                 bw = float(pv)

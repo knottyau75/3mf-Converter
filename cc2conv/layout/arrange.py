@@ -142,9 +142,18 @@ def arrange_and_check_plates(ir: ProjectIR) -> None:
         g_d = g_max_y - g_min_y
 
         in_bounds = g_min_x >= 1.0 and g_min_y >= 1.0 and g_max_x <= (bed_w - 1.0) and g_max_y <= (bed_d - 1.0)
+        has_overlap = any(
+            _boxes_overlap_2d(p_objs[i].world_bbox, p_objs[j].world_bbox, gap=1.0)
+            for i in range(len(p_objs))
+            for j in range(i + 1, len(p_objs))
+        )
+        if has_overlap:
+            ir.report.warnings.append(
+                f"Detected overlapping objects on Plate {plate.plate_id}; shelf-packing to avoid collisions."
+            )
 
-        if in_bounds:
-            # Everything already fits inside 256x256! Preserve exact placement.
+        if in_bounds and not has_overlap:
+            # Everything already fits inside 256x256 without overlapping! Preserve exact placement.
             plate.plate_id = next_plate_id
             for o in p_objs:
                 o.plate_index = next_plate_id
@@ -152,7 +161,7 @@ def arrange_and_check_plates(ir: ProjectIR) -> None:
             next_plate_id += 1
             continue
 
-        if g_w <= usable_w and g_d <= usable_d:
+        if g_w <= usable_w and g_d <= usable_d and not has_overlap:
             # Group fits on a single 256x256 plate if re-centered to (128, 128)
             cx = (g_min_x + g_max_x) / 2.0
             cy = (g_min_y + g_max_y) / 2.0

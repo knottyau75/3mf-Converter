@@ -24,6 +24,15 @@ SPEED_TO_WIDTH_KEYS = {
     "top_surface_speed": "top_surface_line_width",
     "gap_infill_speed": "line_width",
     "support_speed": "support_line_width",
+    "support_interface_speed": "support_line_width",
+    "bridge_speed": "line_width",
+    "internal_bridge_speed": "line_width",
+    "overhang_1_speed": "outer_wall_line_width",
+    "overhang_2_speed": "outer_wall_line_width",
+    "overhang_3_speed": "outer_wall_line_width",
+    "overhang_4_speed": "outer_wall_line_width",
+    "small_perimeter_speed": "outer_wall_line_width",
+    "ironing_speed": "line_width",
     "initial_layer_speed": "initial_layer_line_width",
     "initial_layer_infill_speed": "initial_layer_line_width",
 }
@@ -144,7 +153,7 @@ def validate_and_clamp(
         flow = spd * w * eff_lh
         if flow > min_max_flow and eff_lh > 0 and w > 0:
             safe_spd = int(min_max_flow / (w * eff_lh))
-            safe_spd = max(15, min(int(lim.max_speed_xy), safe_spd))
+            safe_spd = max(1, min(int(lim.max_speed_xy), safe_spd))
             if safe_spd < int(spd):
                 ir.report.clamped_settings.append(
                     ClampedItem(
@@ -187,7 +196,8 @@ def validate_and_clamp(
                 process_cfg[sfk] = "0"
 
     # 8. Validate per-object and per-part overrides
-    def _clamp_overrides(ov: dict[str, Any], label: str) -> None:
+    def _clamp_overrides(ov: dict[str, Any], label: str, parent_ov: dict[str, Any] | None = None) -> None:
+        # Pass 1: clamp layer heights & line widths first so speed flow checks use effective clamped dimensions
         for ok, oval in list(ov.items()):
             if ok == "layer_height":
                 v = _to_float(oval, lh)
@@ -195,6 +205,14 @@ def validate_and_clamp(
                     c = max(lim.min_layer_height, min(lim.max_layer_height, v))
                     ir.report.clamped_settings.append(
                         ClampedItem(f"{label}.{ok}", oval, _fmt_num(c), "Per-object layer height clamped to CC2 0.4 mm range")
+                    )
+                    ov[ok] = _fmt_num(c)
+            elif ok == "initial_layer_print_height":
+                v = _to_float(oval, flh)
+                if v < lim.min_first_layer_height or v > lim.max_first_layer_height:
+                    c = max(lim.min_first_layer_height, min(lim.max_first_layer_height, v))
+                    ir.report.clamped_settings.append(
+                        ClampedItem(f"{label}.{ok}", oval, _fmt_num(c), "Per-object first layer height clamped to CC2 0.4 mm range")
                     )
                     ov[ok] = _fmt_num(c)
             elif ok in LINE_WIDTH_KEYS:
@@ -205,13 +223,42 @@ def validate_and_clamp(
                         ClampedItem(f"{label}.{ok}", oval, _fmt_num(c), "Per-object line width clamped to CC2 0.4 mm range")
                     )
                     ov[ok] = _fmt_num(c)
-            elif ok in SPEED_TO_WIDTH_KEYS:
-                v = _to_float(oval, 100.0)
-                flow = v * default_w * lh
-                if flow > min_max_flow and default_w > 0 and lh > 0:
-                    safe_v = max(15, int(min_max_flow / (default_w * lh)))
+
+        parent = parent_ov or {}
+        eff_obj_lh = _to_float(ov.get("layer_height") if "layer_height" in ov else parent.get("layer_height"), lh)
+        eff_obj_flh = _to_float(
+            ov.get("initial_layer_print_height")
+            if "initial_layer_print_height" in ov
+            else parent.get("initial_layer_print_height"),
+            flh,
+        )
+        eff_obj_def_w = _to_float(ov.get("line_width") if "line_width" in ov else parent.get("line_width"), default_w)
+
+        # Pass 2: volumetric flow check using effective per-object/part width and layer height
+        for ok, oval in list(ov.items()):
+            if ok not in SPEED_TO_WIDTH_KEYS:
+                continue
+            raw_s = str(oval).strip()
+            if raw_s.endswith("%"):
+                continue
+            v = _to_float(raw_s, 100.0)
+            wk = SPEED_TO_WIDTH_KEYS[ok]
+            raw_w = ov.get(wk) if wk in ov else (parent.get(wk) if wk in parent else process_cfg.get(wk))
+            eff_w = _to_float(raw_w, eff_obj_def_w)
+            if eff_w <= 0:
+                eff_w = 0.42
+            eff_h = eff_obj_flh if "initial_layer" in ok else eff_obj_lh
+            flow = v * eff_w * eff_h
+            if flow > min_max_flow and eff_w > 0 and eff_h > 0:
+                safe_v = max(1, min(int(lim.max_speed_xy), int(min_max_flow / (eff_w * eff_h))))
+                if safe_v < int(v):
                     ir.report.clamped_settings.append(
-                        ClampedItem(f"{label}.{ok}", oval, str(safe_v), f"Per-object speed clamped for {min_max_flow:.1f} mm³/s flow ceiling")
+                        ClampedItem(
+                            f"{label}.{ok}",
+                            oval,
+                            str(safe_v),
+                            f"Per-object speed clamped for {min_max_flow:.1f} mm³/s flow ceiling ({eff_w:.2f}×{eff_h:.2f} mm)",
+                        )
                     )
                     ov[ok] = str(safe_v)
 
@@ -222,4 +269,4 @@ def validate_and_clamp(
         for pt in obj.parts:
             if pt.extruder < 1 or pt.extruder > max(1, num_fils):
                 pt.extruder = 1
-            _clamp_overrides(pt.overrides, f"Part({pt.name})")
+            _clamp_overrides(pt.overrides, f"Part({pt.name})", parent_ov=obj.overrides)

@@ -10,6 +10,9 @@ from typing import Any
 import zipfile
 from lxml import etree
 
+from cc2conv.config import settings
+from cc2conv.safety.limits import BoundedZipFile
+
 try:
     from pypdf import PdfReader
 except Exception:
@@ -62,12 +65,36 @@ SPDX_LICENSE_MAP: dict[str, str] = {
     "cc0": "CC0-1.0",
     "public domain": "CC0-1.0",
     "mit": "MIT",
+    "gpl-3.0": "GPL-3.0-only",
     "gpl-3": "GPL-3.0-only",
     "gplv3": "GPL-3.0-only",
+    "gpl-2.0": "GPL-2.0-only",
     "gpl-2": "GPL-2.0-only",
+    "lgpl-3.0": "LGPL-3.0-only",
+    "lgpl-3": "LGPL-3.0-only",
+    "apache-2.0": "Apache-2.0",
     "apache-2": "Apache-2.0",
     "bsd": "BSD-3-Clause",
 }
+
+# Precompiled word-boundary patterns ordered longest-first (approved SPDX IDs before aliases)
+_LICENSE_MATCH_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(rf"(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])", re.IGNORECASE), spdx)
+    for key, spdx in [
+        *((lic, lic) for lic in sorted(APPROVED_SPDX_LICENSES, key=len, reverse=True)),
+        *sorted(SPDX_LICENSE_MAP.items(), key=lambda kv: len(kv[0]), reverse=True),
+    ]
+)
+
+
+def _match_license_in_text(text: str) -> str:
+    """Find an approved SPDX license ID in free text using alphanumeric word boundaries."""
+    if not text:
+        return ""
+    for pat, spdx in _LICENSE_MATCH_PATTERNS:
+        if pat.search(text):
+            return spdx
+    return ""
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 TEXT_EXTS = {".txt", ".md", ".html", ".htm", ".pdf", ".json"}
@@ -132,9 +159,9 @@ def normalize_spdx_license(raw: str, strict: bool = False) -> str:
     low = s.lower()
     if low in _APPROVED_SPDX_LOOKUP:
         return _APPROVED_SPDX_LOOKUP[low]
-    for key, spdx in SPDX_LICENSE_MAP.items():
-        if key in low:
-            return spdx
+    matched = _match_license_in_text(s)
+    if matched:
+        return matched
     if strict:
         return ""
     # If already looks like SPDX (e.g. CC-BY-4.0)
@@ -291,13 +318,40 @@ def _parse_clues_from_text(text: str) -> dict[str, str]:
         if cand and not cand.lower().startswith("http"):
             clues["creator"] = cand
 
-    # License pattern
-    for key, spdx in SPDX_LICENSE_MAP.items():
-        if key in text.lower():
-            clues["license"] = spdx
-            break
+    # License pattern (word-boundary match so e.g. 'mit' never matches 'limited' or 'smith')
+    matched_license = _match_license_in_text(text)
+    if matched_license:
+        clues["license"] = matched_license
 
     return clues
+
+
+def _apply_datapackage_dict(dp: dict[str, Any], pkg: PackageMetadata) -> None:
+    if dp.get("title"):
+        pkg.title = FieldSuggestion(str(dp["title"]), "datapackage", "high")
+    if dp.get("keywords"):
+        pkg.tags = FieldSuggestion(list(dp["keywords"]), "datapackage", "high")
+    if dp.get("license"):
+        spdx = normalize_spdx_license(str(dp["license"]))
+        if spdx:
+            pkg.license = FieldSuggestion(spdx, "datapackage", "high")
+    if dp.get("description"):
+        pkg.description = FieldSuggestion(str(dp["description"]), "datapackage", "high")
+    if "sensitive" in dp:
+        pkg.sensitive = bool(dp["sensitive"])
+    if dp.get("collections") and isinstance(dp["collections"], list) and dp["collections"]:
+        c_title = dp["collections"][0].get("title", "")
+        if c_title:
+            pkg.collection = FieldSuggestion(c_title, "datapackage", "high")
+    creator_val = dp.get("author") or ""
+    if dp.get("creators") and isinstance(dp["creators"], list) and dp["creators"]:
+        creator_val = dp["creators"][0].get("title") or dp["creators"][0].get("name") or creator_val
+    if creator_val:
+        pkg.creator = FieldSuggestion(str(creator_val), "datapackage", "high")
+    homepage = str(dp.get("homepage", ""))
+    if "/models/" in homepage:
+        pkg.existing_manyfold_url = homepage
+        pkg.existing_manyfold_model_id = homepage.rstrip("/").split("/models/")[-1].split("/")[0]
 
 
 def extract_package_metadata(target_path: Path | str, group_id: str = "pkg_1") -> PackageMetadata:
@@ -315,30 +369,8 @@ def extract_package_metadata(target_path: Path | str, group_id: str = "pkg_1") -
     if dp_file.exists():
         try:
             dp = json.loads(dp_file.read_text(encoding="utf-8", errors="ignore"))
-            if dp.get("title"):
-                pkg.title = FieldSuggestion(dp["title"], "datapackage", "high")
-            if dp.get("keywords"):
-                pkg.tags = FieldSuggestion(list(dp["keywords"]), "datapackage", "high")
-            if dp.get("license"):
-                spdx = normalize_spdx_license(str(dp["license"]))
-                if spdx:
-                    pkg.license = FieldSuggestion(spdx, "datapackage", "high")
-            if dp.get("description"):
-                pkg.description = FieldSuggestion(str(dp["description"]), "datapackage", "high")
-            if "sensitive" in dp:
-                pkg.sensitive = bool(dp["sensitive"])
-            if dp.get("collections") and isinstance(dp["collections"], list) and dp["collections"]:
-                c_title = dp["collections"][0].get("title", "")
-                if c_title:
-                    pkg.collection = FieldSuggestion(c_title, "datapackage", "high")
-            if dp.get("creators") and isinstance(dp["creators"], list) and dp["creators"]:
-                cr_title = dp["creators"][0].get("title") or dp["creators"][0].get("name") or ""
-                if cr_title:
-                    pkg.creator = FieldSuggestion(cr_title, "datapackage", "high")
-            homepage = str(dp.get("homepage", ""))
-            if "/models/" in homepage:
-                pkg.existing_manyfold_url = homepage
-                pkg.existing_manyfold_model_id = homepage.rstrip("/").split("/models/")[-1].split("/")[0]
+            if isinstance(dp, dict):
+                _apply_datapackage_dict(dp, pkg)
         except Exception:
             pass
 
@@ -359,24 +391,35 @@ def extract_package_metadata(target_path: Path | str, group_id: str = "pkg_1") -
 
         inspect_z = cc2_zip if cc2_zip.exists() else (repack_zip if repack_zip.exists() else p)
         if inspect_z.suffix.lower() == ".zip" and inspect_z.exists():
-            try:
-                with zipfile.ZipFile(inspect_z, "r") as zf:
-                    for info in zf.infolist():
-                        if info.is_dir():
-                            continue
-                        ext = Path(info.filename).suffix.lower()
-                        if ext == ".3mf" and not meta_3mf:
-                            m, _ = _read_3mf_embedded_meta(zf.read(info.filename))
-                            meta_3mf.update(m)
-                        elif ext in TEXT_EXTS and info.file_size < 5 * 1024 * 1024:
-                            t = _extract_text_from_bytes(info.filename, zf.read(info.filename))
-                            if t:
-                                text_blobs.append(t)
-                    if not text_blobs:
-                        member_names = [info.filename for info in zf.infolist() if not info.is_dir()][:40]
-                        text_blobs.append(f"Archive filename: {p.name}\nFiles inside archive: {', '.join(member_names)}")
-            except Exception:
-                pass
+            with zipfile.ZipFile(inspect_z, "r") as raw_zf:
+                zf = BoundedZipFile(
+                    raw_zf,
+                    max_members=settings.max_zip_members,
+                    max_bytes=settings.max_zip_uncompressed_bytes,
+                    max_ratio=settings.max_zip_ratio,
+                )
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    if Path(info.filename).name.lower() == "datapackage.json" and info.file_size < 1024 * 1024:
+                        try:
+                            dp = json.loads(zf.read(info.filename).decode("utf-8", errors="ignore"))
+                            if isinstance(dp, dict):
+                                _apply_datapackage_dict(dp, pkg)
+                        except Exception:
+                            pass
+                        continue
+                    ext = Path(info.filename).suffix.lower()
+                    if ext == ".3mf" and not meta_3mf:
+                        m, _ = _read_3mf_embedded_meta(zf.read(info.filename))
+                        meta_3mf.update(m)
+                    elif ext in TEXT_EXTS and info.file_size < 5 * 1024 * 1024:
+                        t = _extract_text_from_bytes(info.filename, zf.read(info.filename))
+                        if t:
+                            text_blobs.append(t)
+                if not text_blobs:
+                    member_names = [info.filename for info in zf.infolist() if not info.is_dir()][:40]
+                    text_blobs.append(f"Archive filename: {p.name}\nFiles inside archive: {', '.join(member_names)}")
     else:
         # Folder or loose file (never include .rar or .7z in Manyfold upload list)
         scan_files = sorted(folder.iterdir())

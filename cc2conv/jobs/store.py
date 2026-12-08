@@ -59,7 +59,7 @@ class JobStore:
     def __init__(self, db_path: Path | None = None):
         self.db_path = db_path or (settings.data_dir / "cc2_jobs.sqlite3")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._max_workers = max(1, settings.workers)
         self._executor = ThreadPoolExecutor(max_workers=self._max_workers)
         self._init_db()
@@ -231,12 +231,12 @@ class JobStore:
         return {"deleted": True, "job_id": job_id}
 
     def clear_completed_jobs(self) -> dict[str, Any]:
-        """Delete all non-running jobs and clean up all staged browser-upload folders."""
+        """Delete completed jobs and clean up their staged browser-upload folders (preserving failed/interrupted)."""
         removed = 0
         cleanup_dirs: set[Path] = set()
         with self._lock, self._connect() as conn:
             conn.row_factory = sqlite3.Row
-            rows = conn.execute("SELECT job_id, source_type, source_path FROM jobs WHERE status != 'running'").fetchall()
+            rows = conn.execute("SELECT job_id, source_type, source_path FROM jobs WHERE status = 'completed'").fetchall()
             for row in rows:
                 if row["source_type"] == "upload" and row["source_path"]:
                     bdir = _find_batch_dir(Path(row["source_path"]))
@@ -252,12 +252,12 @@ class JobStore:
     def remove_uploaded_files(self, file_paths: list[str]) -> dict[str, Any]:
         """
         Called after a package is successfully uploaded to Manyfold:
-        1. Deletes any staged browser-upload files under `uploads_converted_dir` (and cleans empty batch dirs).
-           Server-folder (/data/3d-printing/models) and Manyfold library (/libraries) files are NEVER deleted.
+        1. Deletes any staged browser-upload files under `uploads_converted_dir` (and cleans empty batch dirs)
+           only when not referenced by any running job or remaining unselected model files.
+           Server-folder (/data/models) and Manyfold library (/libraries) files are NEVER deleted.
         2. Removes matching reports from non-running jobs in SQLite; deletes any job that has 0 reports left.
         """
         norm_targets: set[str] = set()
-        affected_batches: set[Path] = set()
         for fp_str in file_paths:
             if not fp_str:
                 continue
@@ -266,22 +266,72 @@ class JobStore:
                 norm_targets.add(str(p.resolve()))
             except Exception:
                 norm_targets.add(str(p))
+
+        # Snapshot running-job paths/batches under lock so we never delete files from active jobs
+        protected_paths: set[str] = set()
+        protected_batches: set[Path] = set()
+        with self._lock, self._connect() as conn:
+            conn.row_factory = sqlite3.Row
+            running_rows = conn.execute("SELECT source_path, reports_json FROM jobs WHERE status = 'running'").fetchall()
+            for r_row in running_rows:
+                if r_row["source_path"]:
+                    sp = Path(r_row["source_path"].split("::")[0])
+                    try:
+                        protected_paths.add(str(sp.resolve()))
+                    except Exception:
+                        protected_paths.add(str(sp))
+                    rb = _find_batch_dir(sp)
+                    if rb:
+                        protected_batches.add(rb)
+                for rep in json.loads(r_row["reports_json"] or "[]"):
+                    for k in ("source_file", "output_file"):
+                        val = (rep.get(k) or "").split("::")[0]
+                        if val:
+                            vp = Path(val)
+                            try:
+                                protected_paths.add(str(vp.resolve()))
+                            except Exception:
+                                protected_paths.add(str(vp))
+                            rb = _find_batch_dir(vp)
+                            if rb:
+                                protected_batches.add(rb)
+
+        affected_batches: set[Path] = set()
+        unlink_errors: list[str] = []
+        deleted_targets: set[str] = set()
+        for fp_str in file_paths:
+            if not fp_str:
+                continue
+            p = Path(fp_str.split("::")[0])
+            try:
+                p_res = str(p.resolve())
+            except Exception:
+                p_res = str(p)
+            bdir = _find_batch_dir(p) if _is_under_uploads_dir(p) else None
+            if p_res in protected_paths or (bdir is not None and bdir in protected_batches):
+                continue
             if _is_under_uploads_dir(p):
-                bdir = _find_batch_dir(p)
                 if bdir:
                     affected_batches.add(bdir)
                 if p.exists() and p.is_file():
                     try:
                         p.unlink(missing_ok=True)
-                    except Exception:
-                        pass
+                        deleted_targets.add(p_res)
+                    except Exception as exc:
+                        unlink_errors.append(f"{p}: {exc}")
+            else:
+                deleted_targets.add(p_res)
 
-        # If a staged batch directory no longer contains any .3mf or .zip files, remove the whole batch folder
+        # Only remove a staged batch directory when it has no protected running jobs and no remaining model files
         removed_batches: set[str] = set()
         for bdir in affected_batches:
+            if bdir in protected_batches:
+                continue
             if bdir.exists():
                 remaining_models = [
-                    x for x in bdir.rglob("*") if x.is_file() and x.suffix.lower() in (".3mf", ".zip", ".stl", ".rar", ".7z")
+                    x
+                    for x in bdir.rglob("*")
+                    if x.is_file() and x.suffix.lower() in (".3mf", ".zip", ".stl", ".obj", ".ply", ".step", ".stp", ".rar", ".7z")
                 ]
                 if not remaining_models:
                     _cleanup_batch_dir(bdir)
@@ -309,7 +359,7 @@ class JobStore:
                             c_res = str(cp.resolve())
                         except Exception:
                             c_res = cand
-                        if c_res in norm_targets:
+                        if c_res in deleted_targets:
                             matched = True
                             break
                         bdir = _find_batch_dir(cp)
@@ -353,7 +403,7 @@ class JobStore:
         for bdir in job_cleanup_dirs:
             _cleanup_batch_dir(bdir)
 
-        return {"jobs_deleted": jobs_deleted, "jobs_updated": jobs_updated, "batches_cleaned": len(removed_batches)}
+        return {"jobs_deleted": jobs_deleted, "jobs_updated": jobs_updated, "batches_cleaned": len(removed_batches), "errors": unlink_errors}
 
     def submit_batch(
         self,
@@ -433,7 +483,28 @@ class JobStore:
                     except Exception:
                         self._mark_job_failed(job_id, reports)
 
-        self._executor.submit(_worker)
+        try:
+            with self._lock:
+                self._executor.submit(_worker)
+        except Exception as exc:
+            self._mark_job_failed(
+                job_id,
+                [
+                    {
+                        "source_file": str(targets[0]) if targets else "",
+                        "output_file": "",
+                        "status": "failed",
+                        "error": f"Failed to schedule job: {exc}",
+                        "warnings": [],
+                        "clamped": [],
+                        "carried": {},
+                        "dropped": [],
+                    }
+                ],
+            )
+            if source_type == "upload" and targets:
+                _cleanup_batch_dir(_find_batch_dir(targets[0]))
+            raise
         return job_id
 
 

@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import threading
 from typing import Any
 import uuid
 import zipfile
@@ -28,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from cc2conv.config import settings, url_origin
 from cc2conv.ingest.discover import ARCHIVE_EXTS, PROCESSABLE_EXTS, discover_targets
 from cc2conv.jobs.store import job_store
-from cc2conv.manyfold.client import ManyfoldClient
+from cc2conv.manyfold.client import ManyfoldClient, ManyfoldPartialUploadError
 from cc2conv.metadata.ai import (
     _invalidate_ai_status_cache,
     check_ai_server_status,
@@ -317,6 +318,14 @@ def api_convert_server(req: ServerConvertRequest) -> dict[str, Any]:
         items = discover_targets(target, recursive=req.recursive, force=req.force)
         targets = [Path(i["source"]) for i in items]
 
+    if req.dry_run:
+        return {
+            "dry_run": True,
+            "target": str(target),
+            "total_items": len(targets),
+            "items": [str(t) for t in targets],
+        }
+
     job_id = job_store.submit_batch(
         title=f"Server: {target.name}",
         source_type="server",
@@ -324,6 +333,29 @@ def api_convert_server(req: ServerConvertRequest) -> dict[str, Any]:
         force=req.force,
     )
     return {"job_id": job_id, "total_items": len(targets)}
+
+
+_UPLOAD_ACTIVE_LOCK = threading.Lock()
+_UPLOAD_ACTIVE_COUNT = 0
+
+
+@app.middleware("http")
+async def _upload_size_guard_middleware(request: Request, call_next):
+    """Reject oversized upload requests at the ASGI boundary before multipart spooling."""
+    if request.method == "POST" and request.url.path == "/api/convert/upload":
+        cl_raw = request.headers.get("content-length")
+        if cl_raw:
+            try:
+                cl = int(cl_raw)
+                # Allow small multipart header overhead (+64 KiB) above max_upload_bytes
+                if cl > settings.max_upload_bytes + 65536:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"detail": f"Upload exceeds maximum allowed size ({settings.max_upload_bytes} bytes)"},
+                    )
+            except ValueError:
+                pass
+    return await call_next(request)
 
 
 @app.post("/api/convert/upload")
@@ -334,51 +366,87 @@ def api_convert_upload(
 ) -> dict[str, Any]:
     """
     Accepts single or multiple uploaded files / drag-and-dropped folder / ZIPs from the browser,
-    stages them under `/data/3d-printing/converted/uploads/<YYYY-MM-DD>/<batch_id>/`,
+    stages them under `UPLOADS_CONVERTED_DIR/<YYYY-MM-DD>/<batch_id>/`,
     and runs conversion in-place so `<name> - CC2.3mf` and companion images/readmes are preserved for
     both browser download and Manyfold upload.
     """
-    date_str = datetime.now().strftime("%Y-%m-%d")
-    # Millisecond timestamps alone can collide for simultaneous uploads; the random suffix cannot
-    batch_id = f"{datetime.now().strftime('%H%M%S_%f')}_{uuid.uuid4().hex[:8]}"
-    base_dir = settings.uploads_converted_dir / date_str / f"batch_{batch_id}"
-    base_dir.mkdir(parents=True, exist_ok=True)
+    global _UPLOAD_ACTIVE_COUNT
+    if len(files) > settings.max_upload_files:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Too many files in upload ({len(files)} > {settings.max_upload_files})",
+        )
+
+    with _UPLOAD_ACTIVE_LOCK:
+        if _UPLOAD_ACTIVE_COUNT >= settings.max_concurrent_uploads:
+            raise HTTPException(status_code=429, detail="Too many concurrent uploads; please retry shortly.")
+        _UPLOAD_ACTIVE_COUNT += 1
 
     try:
-        rel_list = json.loads(relative_paths)
-    except Exception:
-        rel_list = []
+        date_str = datetime.now().strftime("%Y-%m-%d")
+        batch_id = f"{datetime.now().strftime('%H%M%S_%f')}_{uuid.uuid4().hex[:8]}"
+        base_dir = settings.uploads_converted_dir / date_str / f"batch_{batch_id}"
+        base_dir.mkdir(parents=True, exist_ok=True)
 
-    saved_targets: list[Path] = []
-    try:
-        for idx, uf in enumerate(files):
-            rel = rel_list[idx] if idx < len(rel_list) and rel_list[idx] else (uf.filename or f"file_{idx}.3mf")
+        try:
+            rel_list = json.loads(relative_paths)
+        except Exception:
+            rel_list = []
+
+        saved_targets: list[Path] = []
+        total_bytes = 0
+        try:
+            for idx, uf in enumerate(files):
+                rel = rel_list[idx] if idx < len(rel_list) and rel_list[idx] else (uf.filename or f"file_{idx}.3mf")
+                try:
+                    dest = sanitize_upload_relative_path(rel, base_dir, f"upload_{idx}.3mf")
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with open(dest, "wb") as out_f:
+                    while True:
+                        chunk = uf.file.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > settings.max_upload_bytes:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"Upload exceeds maximum aggregate size ({settings.max_upload_bytes} bytes)",
+                            )
+                        out_f.write(chunk)
+                if dest.suffix.lower() in PROCESSABLE_EXTS:
+                    saved_targets.append(dest)
+        except Exception:
+            # A failed staging attempt must not leave an orphan batch folder that no job row references
+            shutil.rmtree(base_dir, ignore_errors=True)
             try:
-                dest = sanitize_upload_relative_path(rel, base_dir, f"upload_{idx}.3mf")
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with open(dest, "wb") as out_f:
-                shutil.copyfileobj(uf.file, out_f)
-            if dest.suffix.lower() in PROCESSABLE_EXTS:
-                saved_targets.append(dest)
-    except Exception:
-        # A failed staging attempt must not leave an orphan batch folder that no job row references
-        shutil.rmtree(base_dir, ignore_errors=True)
-        raise
+                if base_dir.parent != settings.uploads_converted_dir and not any(base_dir.parent.iterdir()):
+                    base_dir.parent.rmdir()
+            except Exception:
+                pass
+            raise
 
-    if not saved_targets:
-        shutil.rmtree(base_dir, ignore_errors=True)
-        raise HTTPException(status_code=400, detail="No .3mf, .stl, .obj, .zip, .rar, or .7z files found in upload.")
+        if not saved_targets:
+            shutil.rmtree(base_dir, ignore_errors=True)
+            try:
+                if base_dir.parent != settings.uploads_converted_dir and not any(base_dir.parent.iterdir()):
+                    base_dir.parent.rmdir()
+            except Exception:
+                pass
+            raise HTTPException(status_code=400, detail="No .3mf, .stl, .obj, .zip, .rar, or .7z files found in upload.")
 
-    title_label = saved_targets[0].name if len(saved_targets) == 1 else f"Upload ({len(saved_targets)} files)"
-    job_id = job_store.submit_batch(
-        title=title_label,
-        source_type="upload",
-        targets=saved_targets,
-        force=force,
-    )
-    return {"job_id": job_id, "batch_dir": str(base_dir), "total_items": len(saved_targets)}
+        title_label = saved_targets[0].name if len(saved_targets) == 1 else f"Upload ({len(saved_targets)} files)"
+        job_id = job_store.submit_batch(
+            title=title_label,
+            source_type="upload",
+            targets=saved_targets,
+            force=force,
+        )
+        return {"job_id": job_id, "batch_dir": str(base_dir), "total_items": len(saved_targets)}
+    finally:
+        with _UPLOAD_ACTIVE_LOCK:
+            _UPLOAD_ACTIVE_COUNT = max(0, _UPLOAD_ACTIVE_COUNT - 1)
 
 
 @app.get("/api/jobs")
@@ -586,22 +654,67 @@ def _unlink_quietly(path: str) -> None:
         pass
 
 
+def _unique_arcname(out_p: Path, common_root: Path | None, used_names: set[str]) -> str:
+    """Compute a collision-free, path-safe archive member name."""
+    candidate = out_p.name
+    if common_root is not None:
+        try:
+            rel = out_p.relative_to(common_root).as_posix()
+            if rel and not rel.startswith(".."):
+                candidate = rel
+        except ValueError:
+            pass
+    if candidate not in used_names:
+        used_names.add(candidate)
+        return candidate
+    stem = Path(candidate).stem
+    suffix = Path(candidate).suffix
+    parent = Path(candidate).parent.as_posix()
+    idx = 2
+    while True:
+        alt = f"{stem}_{idx}{suffix}"
+        if parent and parent != ".":
+            alt = f"{parent}/{alt}"
+        if alt not in used_names:
+            used_names.add(alt)
+            return alt
+        idx += 1
+
+
 def _build_job_zip(job: dict[str, Any], job_id: str) -> Path:
     """Write a job's converted outputs to a temp ZIP file instead of holding the whole bundle in RAM."""
+    converted_paths: list[Path] = []
+    seen_files: set[str] = set()
+    for rep in job.get("reports", []):
+        if rep.get("status") != "converted":
+            continue
+        out_str = (rep.get("output_file") or "").split("::")[0]
+        if not out_str or out_str in seen_files:
+            continue
+        out_p = Path(out_str)
+        if out_p.exists() and out_p.is_file():
+            seen_files.add(out_str)
+            converted_paths.append(out_p)
+
+    if not converted_paths:
+        raise HTTPException(status_code=404, detail="No converted outputs available for download")
+
+    common_root: Path | None = None
+    if len(converted_paths) > 1:
+        try:
+            common_root = Path(os.path.commonpath([str(p.parent) for p in converted_paths]))
+        except ValueError:
+            common_root = None
+
     fd, tmp_name = tempfile.mkstemp(prefix=f"cc2_{job_id}_", suffix=".zip")
     tmp_path = Path(tmp_name)
     os.close(fd)
     try:
-        added: set[str] = set()
+        used_names: set[str] = set()
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for rep in job.get("reports", []):
-                out_str = (rep.get("output_file") or "").split("::")[0]
-                if not out_str or out_str in added:
-                    continue
-                out_p = Path(out_str)
-                if out_p.exists() and out_p.is_file():
-                    zf.write(out_p, out_p.name)
-                    added.add(out_str)
+            for out_p in converted_paths:
+                arcname = _unique_arcname(out_p, common_root, used_names)
+                zf.write(out_p, arcname)
     except Exception:
         _unlink_quietly(str(tmp_path))
         raise
@@ -614,6 +727,8 @@ def api_download_job_zip(job_id: str):
     job = job_store.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("status") == "running":
+        raise HTTPException(status_code=409, detail="Job is still running; wait for completion before downloading")
 
     tmp_path = _build_job_zip(job, job_id)
     return FileResponse(
@@ -675,6 +790,16 @@ async def api_get_config() -> dict[str, Any]:
     return {"config": settings.get_sanitized_config()}
 
 
+_CONFIG_SAVE_ASYNC_LOCK: asyncio.Lock | None = None
+
+
+def _get_config_save_lock() -> asyncio.Lock:
+    global _CONFIG_SAVE_ASYNC_LOCK
+    if _CONFIG_SAVE_ASYNC_LOCK is None:
+        _CONFIG_SAVE_ASYNC_LOCK = asyncio.Lock()
+    return _CONFIG_SAVE_ASYNC_LOCK
+
+
 @app.post("/api/config")
 async def api_save_config(req: AppConfigRequest) -> dict[str, Any]:
     """Atomically validate and persist Manyfold, AI Server, and Storage settings at runtime."""
@@ -682,6 +807,11 @@ async def api_save_config(req: AppConfigRequest) -> dict[str, Any]:
         exclude_none=True,
         exclude={"email", "password", "openwebui_api_key", "clear_openwebui_api_key"},
     )
+    async with _get_config_save_lock():
+        return await _save_config_transactional(req, raw_updates)
+
+
+async def _save_config_transactional(req: AppConfigRequest, raw_updates: dict[str, Any]) -> dict[str, Any]:
     # Phase 1: Dry-run validation before any in-memory or disk mutation
     try:
         validated = settings.validate_updates(raw_updates)
@@ -845,7 +975,20 @@ def _group_prepare_targets(paths: list[str]) -> dict[str, Path]:
             # Prefer .zip if available (never send raw .rar/.7z to Manyfold)
             zip_cand = p.with_name(f"{stem}.zip")
             cc2_cand = p.with_name(f"{stem} - CC2.zip")
-            key_p = zip_cand if zip_cand.exists() else (cc2_cand if cc2_cand.exists() else p)
+            if zip_cand.exists():
+                key_p = zip_cand
+            elif cc2_cand.exists():
+                key_p = cc2_cand
+            elif p.suffix.lower() == ".zip":
+                key_p = p
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Cannot prepare raw {p.suffix.lower()} archive '{p.name}' for Manyfold. "
+                        "Convert or repackage it to .zip first."
+                    ),
+                )
             grouped_targets[str(key_p)] = key_p
         elif p.is_dir():
             grouped_targets[str(p)] = p
@@ -922,6 +1065,14 @@ def _resolve_upload_file_paths(raw_paths: list[str]) -> list[Path]:
         fp = Path(raw_p)
         if not _is_path_permitted(fp):
             raise HTTPException(status_code=403, detail=f"Path is outside allow-listed roots: {raw_p}")
+        if fp.suffix.lower() in (".rar", ".7z"):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot upload raw {fp.suffix.lower()} archive '{fp.name}' to Manyfold. "
+                    "Convert or repackage it to .zip first."
+                ),
+            )
         if fp.exists() and fp.is_file():
             fps.append(fp)
     return fps
@@ -952,6 +1103,19 @@ async def api_manyfold_upload(req: ManyfoldUploadRequest) -> dict[str, Any]:
         cleanup = await run_in_threadpool(job_store.remove_uploaded_files, [str(fp) for fp in fps])
         res["app_cleanup"] = cleanup
         return res
+    except ManyfoldPartialUploadError as exc:
+        status_code = 502 if exc.upstream_status >= 500 else 400
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "detail": {
+                    "message": str(exc),
+                    "model_id": exc.model_id,
+                    "completed_steps": exc.completed_steps,
+                    "upstream_status": exc.upstream_status,
+                }
+            },
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

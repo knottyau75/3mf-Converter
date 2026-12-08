@@ -15,6 +15,8 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY cc2conv /app/cc2conv
 COPY README.md /app/README.md
+COPY LICENSE /app/LICENSE
+COPY THIRD_PARTY_NOTICES.md /app/THIRD_PARTY_NOTICES.md
 
 EXPOSE 8090
 

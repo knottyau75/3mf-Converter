@@ -1,4 +1,11 @@
-"""End-to-end live verification against a running CC2 Converter and Manyfold instance."""
+"""End-to-end live verification against a running CC2 Converter and Manyfold instance.
+
+Environment variables:
+    CC2_URL: Base URL of the running CC2 Converter (default: http://localhost:8090)
+    MANYFOLD_URL: Base URL of the Manyfold instance (default: http://localhost:3214)
+    CC2_ADMIN_TOKEN: Optional admin token; when set, sent via `X-Admin-Token` on all converter API calls
+    MANYFOLD_OAUTH_SCOPES: Must include `delete` for the final temporary-model cleanup step
+"""
 
 import json
 import os
@@ -8,11 +15,13 @@ import httpx
 
 BASE_URL = os.environ.get("CC2_URL", "http://localhost:8090").rstrip("/")
 MANYFOLD_URL = os.environ.get("MANYFOLD_URL", "http://localhost:3214").rstrip("/")
+ADMIN_TOKEN = os.environ.get("CC2_ADMIN_TOKEN", "").strip()
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "bambu_motormounts.3mf"
 
 
 def main():
-    with httpx.Client(timeout=60.0) as client:
+    headers = {"X-Admin-Token": ADMIN_TOKEN} if ADMIN_TOKEN else {}
+    with httpx.Client(timeout=60.0, headers=headers) as client:
         # 1. Health & status
         r_health = client.get(f"{BASE_URL}/healthz")
         r_health.raise_for_status()
@@ -101,16 +110,20 @@ def main():
             mfc = ManyfoldClient()
             tok = await mfc.get_token()
             async with httpx.AsyncClient(timeout=30.0) as ac:
-                g = await ac.get(
-                    f"{MANYFOLD_URL}/models/{model_id}",
-                    headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0},
-                )
-                print("8. Verified model via Manyfold GET /models/{id}:", g.status_code, g.json().get("name"))
-                d = await ac.delete(
-                    f"{MANYFOLD_URL}/models/{model_id}",
-                    headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0},
-                )
-                print("9. Cleaned up temporary Manyfold test model:", d.status_code)
+                try:
+                    g = await ac.get(
+                        f"{MANYFOLD_URL}/models/{model_id}",
+                        headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0},
+                    )
+                    g.raise_for_status()
+                    print("8. Verified model via Manyfold GET /models/{id}:", g.status_code, g.json().get("name"))
+                finally:
+                    d = await ac.delete(
+                        f"{MANYFOLD_URL}/models/{model_id}",
+                        headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_V0},
+                    )
+                    d.raise_for_status()
+                    print("9. Cleaned up temporary Manyfold test model:", d.status_code)
 
         asyncio.run(_cleanup())
 

@@ -22,6 +22,8 @@ def validate_elegoo_3mf(path: Path | str) -> list[str]:
     5. No <triangle paint_color="..."> uses invalid raw nibbles "1", "2", or "3".
     6. In Metadata/project_settings.config, all per-filament array keys have length == len(filament_colour),
        and filament_self_index == ["1", "2", ..., "N"].
+    7. Every plate thumbnail metadata path in Metadata/model_settings.config
+       (thumbnail_file, thumbnail_no_light_file, top_file, pick_file) exists in the archive.
     Returns a list of error strings (empty list == valid).
     """
     errors: list[str] = []
@@ -86,15 +88,20 @@ def validate_elegoo_3mf(path: Path | str) -> list[str]:
         if not obj_files:
             errors.append("No 3D/Objects/*.model mesh files found in archive")
 
+        submodel_obj_ids: dict[str, set[str]] = {}
+        submodel_tris: dict[str, int] = {}
         obj_id_re = re.compile(rb'<object\b[^>]*?\bid="([^"]+)"')
         bad_paint_re = re.compile(rb'\bpaint_color="([123])"')
 
         for ofile in obj_files:
             raw_sub = z.read(ofile)
+            sub_ids: set[str] = set()
             try:
-                etree.fromstring(raw_sub, parser=xml_parser)
+                sub_xml = etree.fromstring(raw_sub, parser=xml_parser)
+                submodel_tris[ofile] = len(sub_xml.xpath(".//*[local-name()='triangle']"))
             except etree.XMLSyntaxError as exc:
                 errors.append(f"Invalid XML in {ofile}: {exc}")
+                submodel_tris[ofile] = 0
             for m in obj_id_re.finditer(raw_sub):
                 oid = m.group(1).decode("utf-8", errors="ignore")
                 if not oid.isdigit():
@@ -106,10 +113,58 @@ def validate_elegoo_3mf(path: Path | str) -> list[str]:
                         f"Global object id collision: id='{oid}' in {ofile} already used in {global_object_ids[oid]}"
                     )
                 global_object_ids[oid] = ofile
+                sub_ids.add(oid)
+            submodel_obj_ids[ofile] = sub_ids
             bad_m = bad_paint_re.search(raw_sub)
             if bad_m:
                 pc = bad_m.group(1).decode("utf-8", errors="ignore")
                 errors.append(f"Invalid paint_color='{pc}' in {ofile} (will crash TriangleSelector::deserialize)")
+
+        # Verify component objectid references and build item references resolve to real geometry
+        root_ids = {
+            obj_el.get("id", "")
+            for obj_el in root_xml.xpath("//*[local-name()='resources']/*[local-name()='object']")
+            if obj_el.get("id")
+        }
+        for comp_el in root_xml.xpath("//*[local-name()='component']"):
+            cpath = (
+                comp_el.get("{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path")
+                or comp_el.get("path")
+                or ""
+            ).lstrip("/")
+            c_oid = comp_el.get("objectid", "")
+            if cpath:
+                if cpath in submodel_obj_ids and c_oid not in submodel_obj_ids[cpath]:
+                    errors.append(f"Dangling component reference: {cpath} objectid='{c_oid}' does not exist")
+            elif c_oid not in root_ids:
+                errors.append(f"Dangling same-file component reference: objectid='{c_oid}' does not exist")
+
+        build_items = root_xml.xpath("//*[local-name()='build']/*[local-name()='item']")
+        if not build_items:
+            errors.append("Root 3D/3dmodel.model <build> contains no <item> elements")
+        for b_el in build_items:
+            b_oid = b_el.get("objectid", "")
+            if b_oid not in root_ids:
+                errors.append(f"Dangling <build><item objectid='{b_oid}'>")
+        if sum(submodel_tris.values()) == 0:
+            errors.append("Archive contains 0 triangles across all 3D/Objects/*.model files")
+
+        # Check Metadata/model_settings.config plate thumbnail references exist in archive
+        try:
+            ms_xml = etree.fromstring(z.read("Metadata/model_settings.config"), parser=xml_parser)
+        except etree.XMLSyntaxError as exc:
+            errors.append(f"Invalid XML in Metadata/model_settings.config: {exc}")
+        else:
+            thumb_keys = {"thumbnail_file", "thumbnail_no_light_file", "top_file", "pick_file"}
+            for plate_el in ms_xml.xpath("//*[local-name()='plate']"):
+                for meta_el in plate_el.xpath("./*[local-name()='metadata']"):
+                    mkey = meta_el.get("key", "")
+                    if mkey in thumb_keys:
+                        mval = (meta_el.get("value") or "").lstrip("/")
+                        if not mval or mval not in names:
+                            errors.append(
+                                f"Plate metadata '{mkey}' references missing archive entry '{mval}'"
+                            )
 
         # Check project_settings.config
         try:

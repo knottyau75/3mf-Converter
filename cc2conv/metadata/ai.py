@@ -188,7 +188,7 @@ async def _check_ai_server_status_uncached(cfg: dict[str, str]) -> dict[str, Any
 
     # 1. Try OpenWebUI /api/models first
     try:
-        async with httpx.AsyncClient(timeout=3.5) as client:
+        async with httpx.AsyncClient(timeout=3.5, follow_redirects=False) as client:
             ver_resp = await client.get(f"{cfg['openwebui_url']}/api/version")
             ow_reachable = ver_resp.status_code == 200
             if ow_reachable and headers:
@@ -221,7 +221,7 @@ async def _check_ai_server_status_uncached(cfg: dict[str, str]) -> dict[str, Any
 
     # 2. Try direct Ollama endpoint (:11434)
     try:
-        async with httpx.AsyncClient(timeout=2.5) as client:
+        async with httpx.AsyncClient(timeout=2.5, follow_redirects=False) as client:
             # Never send the OpenWebUI token to the direct-Ollama endpoint
             resp = await client.get(f"{cfg['ollama_url']}/api/tags")
             if resp.status_code == 200:
@@ -244,7 +244,7 @@ async def login_openwebui_and_save_token(email: str, password: str) -> dict[str,
     """Authenticate against OpenWebUI (`POST /api/v1/auths/signin`) and store the JWT token for AI requests."""
     cfg = _get_ai_runtime_config()
     _validate_ai_url(cfg["openwebui_url"], "openwebui_url")
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
         resp = await client.post(
             f"{cfg['openwebui_url']}/api/v1/auths/signin",
             json={"email": email.strip(), "password": password},
@@ -314,7 +314,7 @@ async def _apply_vision_hint(
     headers = _openwebui_headers(cfg) if status.get("mode") == "openwebui_openai" else {}
     data: dict[str, Any] = {}
     try:
-        async with httpx.AsyncClient(timeout=180.0) as client:
+        async with httpx.AsyncClient(timeout=180.0, follow_redirects=False) as client:
             if status.get("mode") == "openwebui_openai":
                 user_content: Any = [{"type": "text", "text": prompt}] + [
                     {
@@ -447,7 +447,7 @@ async def enrich_metadata_with_ai(
     data: dict[str, Any] = {}
 
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
+        async with httpx.AsyncClient(timeout=90.0, follow_redirects=False) as client:
             if status.get("mode") == "openwebui_openai":
                 resp = await client.post(
                     f"{status['base_api']}/chat/completions",
