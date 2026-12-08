@@ -1,6 +1,6 @@
 # Elegoo Centauri Carbon 2 (CC2 + CANVAS) 3MF Converter & Manyfold Sync
 
-A self-hosted web application and CLI that converts `.3mf` projects from **Bambu Studio**, **OrcaSlicer**, **Creality Print**, **Anycubic Slicer Next**, **PrusaSlicer / SuperSlicer**, **UltiMaker Cura**, and CAD exports into native **ElegooSlicer 1.5.x / OrcaSlicer 2.4.2** projects for the **Elegoo Centauri Carbon 2 (0.4 mm nozzle) + 4-Slot CANVAS**—and provides an integrated **3D Preview + AI Metadata Review + Tus Upload** pipeline to your **Manyfold** 3D model library.
+A self-hosted 3D model processing pipeline built for **Elegoo Centauri Carbon 2 (CC2)** owners. It accepts single files (`.3mf`, `.stl`, `.obj`) as well as compressed archives (`.zip`, `.rar`, `.7z`) and converts them into native **ElegooSlicer / OrcaSlicer** projects tuned for the **Elegoo CC2 + 4-Slot CANVAS**. Once processed, it can repackage your models for **Manyfold**, automatically populating model metadata using built-in `README` and file parsing or an optional external AI model (Ollama / OpenWebUI)—while letting you select and reuse tags that already exist in your Manyfold library.
 
 ---
 
