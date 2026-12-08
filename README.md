@@ -196,3 +196,9 @@ python -m cc2conv.cli convert /path/to/models --recursive
 # Inspect a 3MF without writing output
 python -m cc2conv.cli inspect /path/to/model.3mf
 ```
+
+---
+
+## License
+
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see the [LICENSE](LICENSE) file for details.
