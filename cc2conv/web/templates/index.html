@@ -6,30 +6,71 @@
   <title>Elegoo CC2 3MF Converter & Manyfold Sync</title>
   <style>
     :root {
-      --bg: #0f131a;
-      --panel: #171d28;
-      --panel-hover: #1e2636;
-      --border: #2a3448;
-      --text: #e6edf7;
-      --muted: #8f9eb5;
-      --accent: #00bcd4;
-      --accent-hover: #00acc1;
-      --green: #2ecc71;
-      --yellow: #f1c40f;
-      --purple: #9b59b6;
-      --red: #e74c3c;
+      --bg-canvas: #0d1117;
+      --bg-surface: #151b23;
+      --bg-elevated: #18202c;
+      --bg-inset: #10151d;
+      --bg-hover: #1e2736;
+      --border-subtle: #263042;
+      --border-strong: #334158;
+      --text-primary: #e6edf7;
+      --text-muted: #8f9eb5;
+      --accent: #06b6d4;
+      --accent-hover: #0891b2;
+      --accent-ink: #061318;
+      --status-ok: #2ecc71;
+      --status-warn: #f1c40f;
+      --status-err: #ff6b6b;
+      --status-ai: #c084fc;
+      --radius-card: 14px;
+      --radius-inner: 10px;
+      --radius-control: 8px;
+      --shadow-elevated: 0 18px 42px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+      /* Semantic aliases preserved for inline style references */
+      --bg: var(--bg-canvas);
+      --panel: var(--bg-surface);
+      --panel-hover: var(--bg-hover);
+      --border: var(--border-subtle);
+      --text: var(--text-primary);
+      --muted: var(--text-muted);
+      --green: var(--status-ok);
+      --yellow: var(--status-warn);
+      --purple: var(--status-ai);
+      --red: var(--status-err);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      line-height: 1.5;
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    button, .pill, .tab-btn, .fs-item, .preview-file-item {
+      -webkit-tap-highlight-color: transparent;
+    }
+    .icon-svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .icon-svg.lg {
+      width: 30px;
+      height: 30px;
+    }
+    .tabular {
+      font-variant-numeric: tabular-nums;
     }
     header {
-      background: #121722;
-      border-bottom: 1px solid var(--border);
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
       padding: 14px 24px;
       display: flex;
       align-items: center;
@@ -41,54 +82,65 @@
       display: flex;
       align-items: center;
       gap: 12px;
+      min-width: 0;
     }
     .brand-icon {
       width: 38px;
       height: 38px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, #00bcd4, #1976d2);
+      border-radius: var(--radius-inner);
+      background: linear-gradient(135deg, var(--accent), #2563eb);
       display: flex;
       align-items: center;
       justify-content: center;
       font-weight: 800;
-      font-size: 16px;
+      font-size: 15px;
       color: #fff;
+      flex-shrink: 0;
     }
     .brand h1 {
       margin: 0;
-      font-size: 18px;
+      font-size: 17px;
       font-weight: 700;
+      letter-spacing: -0.01em;
     }
     .brand p {
       margin: 0;
       font-size: 12px;
-      color: var(--muted);
+      color: var(--text-muted);
     }
     .status-pills {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
     }
     .pill {
       font-size: 12px;
-      padding: 5px 11px;
+      padding: 6px 12px;
+      min-height: 34px;
       border-radius: 999px;
-      background: var(--panel);
-      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      font-family: inherit;
+    }
+    button.pill {
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
     }
     .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--muted);
+      background: var(--text-muted);
+      flex-shrink: 0;
     }
-    .dot.ok { background: var(--green); }
-    .dot.warn { background: var(--yellow); }
-    .dot.err { background: var(--red); }
+    .dot.ok { background: var(--status-ok); }
+    .dot.warn { background: var(--status-warn); }
+    .dot.err { background: var(--status-err); }
 
     .container {
       max-width: 1380px;
@@ -97,113 +149,147 @@
     }
     .tabs {
       display: flex;
-      gap: 8px;
-      margin-bottom: 18px;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 10px;
+      gap: 6px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 0;
+      overflow-x: auto;
     }
     .tab-btn {
-      background: var(--panel);
-      color: var(--text);
-      border: 1px solid var(--border);
-      padding: 9px 18px;
-      border-radius: 8px;
+      background: transparent;
+      color: var(--text-muted);
+      border: none;
+      border-bottom: 2px solid transparent;
+      padding: 10px 16px;
+      min-height: 44px;
       cursor: pointer;
       font-weight: 600;
       font-size: 14px;
-      transition: 0.15s;
+      white-space: nowrap;
+      transition: color 0.15s ease, border-color 0.15s ease;
     }
-    .tab-btn:hover { background: var(--panel-hover); }
     .tab-btn.active {
-      background: var(--accent);
-      color: #091318;
-      border-color: var(--accent);
+      color: var(--accent);
+      border-bottom-color: var(--accent);
     }
     .tab-content { display: none; }
     .tab-content.active { display: block; }
 
     .grid-2 {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 18px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 20px;
     }
     @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
 
     .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px;
-      margin-bottom: 18px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card);
+      padding: 20px;
+      margin-bottom: 20px;
     }
     .card h2 {
-      margin: 0 0 10px 0;
+      margin: 0 0 12px 0;
       font-size: 16px;
+      font-weight: 600;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
     }
     .dropzone {
-      border: 2px dashed #394864;
-      border-radius: 12px;
-      padding: 32px 20px;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: var(--radius-inner);
+      padding: 34px 20px;
       text-align: center;
-      background: #131822;
-      transition: 0.15s;
+      background: var(--bg-inset);
+      transition: border-color 0.15s ease, background-color 0.15s ease;
       cursor: pointer;
+      width: 100%;
+      color: var(--text-primary);
+      font-family: inherit;
     }
     .dropzone.dragover {
       border-color: var(--accent);
-      background: rgba(0, 188, 212, 0.08);
+      background: rgba(6, 182, 212, 0.08);
     }
     .btn {
       background: var(--accent);
-      color: #081217;
-      border: none;
+      color: var(--accent-ink);
+      border: 1px solid transparent;
       padding: 8px 16px;
-      border-radius: 7px;
+      min-height: 36px;
+      border-radius: var(--radius-control);
       font-weight: 600;
       font-size: 13px;
+      font-family: inherit;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
       text-decoration: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
     }
-    .btn:hover { background: var(--accent-hover); }
     .btn.secondary {
-      background: #232c3d;
-      color: var(--text);
-      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
     }
-    .btn.secondary:hover { background: #2c374b; }
-    .btn.purple {
-      background: #8e44ad;
-      color: #fff;
+    .btn.danger {
+      background: var(--bg-elevated);
+      color: var(--status-err);
+      border: 1px solid rgba(255, 107, 107, 0.35);
+    }
+    .btn.icon-only {
+      padding: 6px 8px;
+      min-width: 34px;
+      min-height: 34px;
     }
     .btn:disabled {
-      opacity: 0.5;
+      opacity: 0.45;
       cursor: not-allowed;
     }
 
     .fs-list {
       max-height: 330px;
       overflow-y: auto;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: #121721;
+      overscroll-behavior: contain;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-inner);
+      background: var(--bg-inset);
     }
     .fs-item {
-      padding: 8px 12px;
-      border-bottom: 1px solid #1e2636;
+      width: 100%;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid #1b2332;
+      padding: 9px 12px;
+      min-height: 40px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
       cursor: pointer;
       font-size: 13px;
+      font-family: inherit;
+      color: var(--text-primary);
+      text-align: left;
+      transition: background-color 0.12s ease;
     }
-    .fs-item:hover { background: var(--panel-hover); }
-    .fs-item.cc2 { color: var(--green); }
+    .fs-item:last-child { border-bottom: none; }
+    .fs-item-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fs-item.cc2 { color: var(--status-ok); }
 
     table {
       width: 100%;
@@ -212,33 +298,41 @@
     }
     th, td {
       text-align: left;
-      padding: 9px 10px;
-      border-bottom: 1px solid var(--border);
+      padding: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      font-variant-numeric: tabular-nums;
     }
-    th { color: var(--muted); font-weight: 600; }
+    th {
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 12px;
+    }
 
     .badge {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       padding: 2px 8px;
       border-radius: 6px;
       font-size: 11px;
       font-weight: 600;
+      font-variant-numeric: tabular-nums;
     }
-    .badge.converted { background: rgba(46, 204, 113, 0.18); color: #2ecc71; }
-    .badge.skipped { background: rgba(143, 158, 181, 0.18); color: #b0bec5; }
-    .badge.failed { background: rgba(231, 76, 60, 0.2); color: #ff6b6b; }
-    .badge.warn { background: rgba(241, 196, 15, 0.2); color: #f1c40f; }
-    .badge.high { background: rgba(46, 204, 113, 0.18); color: #2ecc71; }
-    .badge.medium { background: rgba(241, 196, 15, 0.18); color: #f1c40f; }
-    .badge.ai { background: rgba(155, 89, 182, 0.25); color: #d291ff; }
-    .badge.empty { background: rgba(231, 76, 60, 0.18); color: #ff8a80; }
+    .badge.converted { background: rgba(46, 204, 113, 0.16); color: var(--status-ok); }
+    .badge.skipped { background: rgba(143, 158, 181, 0.16); color: #b6c4d9; }
+    .badge.failed { background: rgba(255, 107, 107, 0.18); color: var(--status-err); }
+    .badge.warn { background: rgba(241, 196, 15, 0.18); color: var(--status-warn); }
+    .badge.high { background: rgba(46, 204, 113, 0.16); color: var(--status-ok); }
+    .badge.medium { background: rgba(241, 196, 15, 0.18); color: var(--status-warn); }
+    .badge.ai { background: rgba(192, 132, 252, 0.2); color: #d8b4fe; }
+    .badge.empty { background: rgba(255, 107, 107, 0.16); color: #ff8a80; }
 
     .swatch {
       display: inline-block;
       width: 14px;
       height: 14px;
       border-radius: 4px;
-      border: 1px solid rgba(255,255,255,0.4);
+      border: 1px solid rgba(255, 255, 255, 0.35);
       vertical-align: middle;
       margin-right: 4px;
     }
@@ -246,7 +340,7 @@
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(5, 8, 12, 0.76);
       display: none;
       align-items: center;
       justify-content: center;
@@ -255,62 +349,92 @@
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-elevated);
       max-width: 920px;
       width: 100%;
-      max-height: 88vh;
+      max-height: 90dvh;
       overflow-y: auto;
+      overscroll-behavior: contain;
       padding: 20px;
     }
     .form-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 14px;
     }
+    @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
     .form-group {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 5px;
+      min-width: 0;
     }
     .form-group.full { grid-column: 1 / -1; }
     .form-group label {
       font-size: 12px;
-      color: var(--muted);
+      color: var(--text-muted);
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 6px;
     }
-    input[type="text"], textarea, select {
-      background: #10151e;
-      border: 1px solid var(--border);
-      color: var(--text);
+    input[type="text"], input[type="password"], input[type="number"], textarea, select {
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
       padding: 8px 10px;
-      border-radius: 6px;
+      min-height: 36px;
+      border-radius: var(--radius-control);
       font-size: 13px;
+      font-family: inherit;
       width: 100%;
     }
-    textarea { min-height: 70px; resize: vertical; }
+    @media (max-width: 640px) {
+      input[type="text"], input[type="password"], input[type="number"], textarea, select {
+        font-size: 16px;
+      }
+    }
+    textarea { min-height: 76px; resize: vertical; }
     .preview-strip {
       display: flex;
       gap: 10px;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
       overflow-x: auto;
     }
     .preview-strip img {
-      width: 110px;
-      height: 110px;
+      width: 108px;
+      height: 108px;
       object-fit: cover;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #0d1118;
+      border-radius: var(--radius-control);
+      outline: 1px solid rgba(255, 255, 255, 0.1);
+      outline-offset: -1px;
+      background: var(--bg-inset);
+    }
+    @media (hover: hover) {
+      button.pill:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+      .tab-btn:hover { color: var(--text-primary); }
+      .dropzone:hover { border-color: var(--accent); }
+      .btn:hover:not(:disabled) { background: var(--accent-hover); }
+      .btn.secondary:hover:not(:disabled) { background: var(--bg-hover); border-color: #465775; }
+      .btn.danger:hover:not(:disabled) { background: rgba(255, 107, 107, 0.14); }
+      .fs-item:hover { background: var(--bg-hover); }
+      .preview-file-item:hover { background: var(--bg-hover); }
+      .tag-option:hover { background: var(--bg-hover); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
     }
     .tag-editor {
       position: relative;
-      background: #10151e;
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-control);
       padding: 6px 8px;
       display: flex;
       flex-wrap: wrap;
@@ -321,9 +445,9 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      background: #232c3d;
-      border: 1px solid #394864;
-      color: var(--text);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
       padding: 3px 8px;
       border-radius: 999px;
       font-size: 12px;
@@ -331,20 +455,21 @@
     .tag-chip button {
       background: none;
       border: none;
-      color: var(--muted);
+      color: var(--text-muted);
       cursor: pointer;
-      padding: 0;
+      padding: 0 2px;
       font-size: 13px;
       line-height: 1;
     }
-    .tag-chip button:hover { color: var(--red); }
+    .tag-chip button:hover { color: var(--status-err); }
     .tag-search-input {
       border: none !important;
       background: transparent !important;
       outline: none;
-      min-width: 160px;
+      min-width: 140px;
       flex: 1;
       padding: 3px 4px !important;
+      min-height: 26px !important;
     }
     .tag-dropdown {
       position: absolute;
@@ -352,42 +477,43 @@
       right: 0;
       top: 100%;
       margin-top: 4px;
-      background: #171d28;
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-control);
       max-height: 210px;
       overflow-y: auto;
+      overscroll-behavior: contain;
       z-index: 50;
       display: none;
-      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      box-shadow: var(--shadow-elevated);
     }
     .tag-dropdown.open { display: block; }
     .tag-option {
-      padding: 7px 10px;
+      padding: 8px 10px;
       font-size: 13px;
       cursor: pointer;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid #202838;
+      border-bottom: 1px solid #1b2332;
     }
-    .tag-option:hover { background: var(--panel-hover); }
     .pkg-split {
       display: grid;
       grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
-      gap: 18px;
+      gap: 20px;
       align-items: start;
     }
     @media (max-width: 1020px) {
       .pkg-split { grid-template-columns: 1fr; }
     }
     .preview-pane {
-      background: #111620;
-      border: 1px solid var(--border);
-      border-radius: 10px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-inner);
       padding: 12px;
       position: sticky;
       top: 14px;
+      min-width: 0;
     }
     .preview-toolbar {
       display: flex;
@@ -401,9 +527,9 @@
       position: relative;
       width: 100%;
       height: 360px;
-      background: radial-gradient(circle at 50% 35%, #1d2638 0%, #0d1118 100%);
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      background: radial-gradient(circle at 50% 35%, #1d2638 0%, var(--bg-canvas) 100%);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-control);
       overflow: hidden;
       display: flex;
       align-items: center;
@@ -418,6 +544,8 @@
       max-width: 100%;
       max-height: 100%;
       object-fit: contain;
+      outline: 1px solid rgba(255, 255, 255, 0.1);
+      outline-offset: -1px;
     }
     .preview-stage pre {
       margin: 0;
@@ -425,34 +553,44 @@
       width: 100%;
       height: 100%;
       overflow: auto;
+      overscroll-behavior: contain;
       font-size: 12px;
-      line-height: 1.45;
-      color: var(--text);
+      line-height: 1.5;
+      color: var(--text-primary);
       white-space: pre-wrap;
       word-break: break-word;
     }
     .preview-file-list {
       max-height: 220px;
       overflow-y: auto;
+      overscroll-behavior: contain;
       margin-top: 10px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: #0d1118;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-control);
+      background: var(--bg-canvas);
     }
     .preview-file-item {
+      width: 100%;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid #1b2230;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      padding: 7px 10px;
+      padding: 8px 10px;
+      min-height: 36px;
       font-size: 12px;
+      font-family: inherit;
+      color: var(--text-primary);
+      text-align: left;
       cursor: pointer;
-      border-bottom: 1px solid #1b2230;
+      font-variant-numeric: tabular-nums;
     }
-    .preview-file-item:hover { background: var(--panel-hover); }
+    .preview-file-item:last-child { border-bottom: none; }
     .preview-file-item.active {
-      background: rgba(0, 188, 212, 0.16);
-      border-left: 3px solid var(--accent);
+      background: rgba(6, 182, 212, 0.14);
+      box-shadow: inset 3px 0 0 var(--accent);
     }
   </style>
   <script type="importmap">
@@ -474,76 +612,80 @@
     </div>
     <div class="status-pills">
       <div class="pill">
-        <span class="dot ok"></span>
-        <span>Target: <strong>Elegoo CC2 0.4mm (ElegooSlicer 1.5.x)</strong></span>
+        <span class="dot ok" aria-hidden="true"></span>
+        <span>Target: <strong>Elegoo CC2 0.4mm</strong></span>
       </div>
-      <div class="pill" id="pill-manyfold" style="cursor:pointer;" onclick="openSettingsModal('manyfold')" title="Click to configure Manyfold connection">
-        <span class="dot" id="dot-manyfold"></span>
+      <button type="button" class="pill" id="pill-manyfold" onclick="openSettingsModal('manyfold', this)" title="Configure Manyfold connection">
+        <span class="dot" id="dot-manyfold" aria-hidden="true"></span>
         <span id="txt-manyfold">Manyfold: checking...</span>
-      </div>
-      <div class="pill" id="pill-ai" style="cursor:pointer;" onclick="openSettingsModal('ai')" title="Click to configure AI Server connection">
-        <span class="dot" id="dot-ai"></span>
+      </button>
+      <button type="button" class="pill" id="pill-ai" onclick="openSettingsModal('ai', this)" title="Configure AI Server connection">
+        <span class="dot" id="dot-ai" aria-hidden="true"></span>
         <span id="txt-ai">AI Server: checking...</span>
-      </div>
-      <div class="pill" style="cursor:pointer;" onclick="openSettingsModal('manyfold')" title="Configure Manyfold, AI Server, and storage paths">
-        <span>⚙️ <strong>Settings</strong></span>
-      </div>
+      </button>
+      <button type="button" class="pill" id="pill-settings" onclick="openSettingsModal('manyfold', this)" title="Application Settings &amp; Connections">
+        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <strong>Settings</strong>
+      </button>
     </div>
   </header>
 
-  <div class="container">
-    <div class="tabs">
-      <button class="tab-btn active" onclick="switchTab('convert')">1. Convert Files / Folders / Archives</button>
-      <button class="tab-btn" onclick="switchTab('jobs')">2. Conversion Jobs & Reports</button>
-      <button class="tab-btn" onclick="switchTab('manyfold')">3. Upload to Manyfold Library</button>
+  <main class="container">
+    <div class="tabs" role="tablist" aria-label="Workspace sections" onkeydown="onTabListKeydown(event)">
+      <button type="button" class="tab-btn active" role="tab" id="tab-btn-convert" aria-selected="true" aria-controls="tab-convert" tabindex="0" onclick="switchTab('convert')">1. Convert Files &amp; Archives</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-jobs" aria-selected="false" aria-controls="tab-jobs" tabindex="-1" onclick="switchTab('jobs')">2. Conversion Jobs &amp; Reports</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-manyfold" aria-selected="false" aria-controls="tab-manyfold" tabindex="-1" onclick="switchTab('manyfold')">3. Upload to Manyfold</button>
     </div>
 
     <!-- TAB 1: CONVERT -->
-    <div id="tab-convert" class="tab-content active">
+    <div id="tab-convert" class="tab-content active" role="tabpanel" aria-labelledby="tab-btn-convert">
       <div class="grid-2">
-        <!-- Left: Browser Upload (Files / Folder / ZIP) -->
+        <!-- Left: Browser Upload (Files / Folder / Archive) -->
         <div class="card">
           <h2>
-            <span>Drag & Drop from Your PC</span>
-            <label style="font-size:12px; font-weight:normal; color:var(--muted);">
+            <span>Upload Files or Folder</span>
+            <label style="font-size:12px; font-weight:normal; color:var(--text-muted); display:inline-flex; align-items:center; gap:6px;">
               <input type="checkbox" id="upload-force" checked /> Force re-convert
             </label>
           </h2>
-          <p style="font-size:13px; color:var(--muted); margin-top:0;">
-            Drop single or multiple <code>.3mf</code>, <code>.stl</code>, <code>.obj</code> files, <code>.zip</code> / <code>.rar</code> / <code>.7z</code> archives, or an entire folder (with README & preview images).
-            <code>.3mf</code> files are saved as <code>&lt;name&gt; - CC2.3mf</code> / <code>&lt;archive&gt; - CC2.zip</code>; <code>.stl</code>/<code>.obj</code> and STL-only RAR/7z are prepared for Manyfold.
+          <p style="font-size:13px; color:var(--text-muted); margin-top:0;">
+            Drop <code>.3mf</code>, <code>.stl</code>, or <code>.obj</code> files, <code>.zip</code> / <code>.rar</code> / <code>.7z</code> archives, or a folder.
+            <code>.3mf</code> outputs save as <code>- CC2.3mf</code> / <code>- CC2.zip</code>; meshes and STL-only archives prepare for Manyfold.
           </p>
-          <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
-            <div style="font-size:32px; margin-bottom:8px;">📦</div>
-            <div style="font-weight:600; margin-bottom:4px;">Drop .3mf / .stl / .obj files, .zip / .rar / .7z archives, or folders here</div>
-            <div style="font-size:12px; color:var(--muted);">or click to choose files</div>
-          </div>
+          <button type="button" class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()" aria-label="Choose or drop files to convert">
+            <svg class="icon-svg lg" style="color:var(--accent); margin-bottom:8px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <div style="font-weight:600; margin-bottom:4px;">Drop .3mf, .stl, .obj, .zip, .rar, or .7z files here</div>
+            <div style="font-size:12px; color:var(--text-muted);">or click to choose files from your computer</div>
+          </button>
           <input type="file" id="file-input" multiple accept=".3mf,.stl,.obj,.zip,.rar,.7z,.png,.jpg,.jpeg,.txt,.md,.pdf" style="display:none" onchange="handleFileSelect(this.files)" />
           <input type="file" id="folder-input" webkitdirectory directory multiple style="display:none" onchange="handleFileSelect(this.files)" />
-          <div style="margin-top:12px; display:flex; gap:10px; justify-content:space-between; align-items:center;">
-            <button class="btn secondary" onclick="document.getElementById('folder-input').click()">📁 Select Local Folder</button>
-            <span id="upload-status" style="font-size:13px; color:var(--muted);"></span>
+          <div style="margin-top:12px; display:flex; gap:10px; justify-content:space-between; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn secondary" onclick="document.getElementById('folder-input').click()">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              Select Folder
+            </button>
+            <span id="upload-status" role="status" aria-live="polite" style="font-size:13px; color:var(--text-muted);"></span>
           </div>
         </div>
 
-        <!-- Right: Worker Server Folder Browser -->
+        <!-- Right: Server Folder Browser -->
         <div class="card">
           <h2>
-            <span>Worker Server Folder Browser</span>
-            <div style="display:flex; gap:12px; font-size:12px; font-weight:normal; color:var(--muted);">
-              <label><input type="checkbox" id="srv-recursive" checked /> Recursive</label>
-              <label><input type="checkbox" id="srv-force" /> Force re-convert</label>
+            <span>Server Folder Browser</span>
+            <div style="display:flex; gap:12px; font-size:12px; font-weight:normal; color:var(--text-muted);">
+              <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="srv-recursive" checked /> Recursive</label>
+              <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="srv-force" /> Force re-convert</label>
             </div>
           </h2>
           <div style="display:flex; gap:8px; margin-bottom:10px;">
-            <input type="text" id="srv-path" placeholder="Select a folder below..." readonly />
-            <button class="btn secondary" onclick="browseServer('')">Roots</button>
-            <button class="btn secondary" id="btn-up" onclick="browseParent()">⬆ Up</button>
+            <input type="text" id="srv-path" aria-label="Selected server path" placeholder="Select a folder below..." readonly />
+            <button type="button" class="btn secondary" onclick="browseServer('')">Roots</button>
+            <button type="button" class="btn secondary" id="btn-up" onclick="browseParent()">Up</button>
           </div>
-          <div class="fs-list" id="fs-list"></div>
-          <div style="margin-top:12px; display:flex; gap:10px; justify-content:space-between; align-items:center;">
-            <button class="btn secondary" onclick="scanServerTarget()">🔍 Scan Target (Dry Run)</button>
-            <button class="btn" onclick="startServerConvert()">⚡ Convert Selected Path</button>
+          <div class="fs-list" id="fs-list" aria-label="Server files and folders"></div>
+          <div style="margin-top:12px; display:flex; gap:10px; justify-content:space-between; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn secondary" onclick="scanServerTarget()">Scan Folder</button>
+            <button type="button" class="btn" onclick="startServerConvert()">Convert Selected</button>
           </div>
         </div>
       </div>
@@ -552,16 +694,16 @@
       <div class="card" id="scan-card" style="display:none;">
         <h2>
           <span id="scan-title">Scan Preview</span>
-          <button class="btn" onclick="startServerConvert()">⚡ Convert All Ready Files</button>
+          <button type="button" class="btn" onclick="startServerConvert()">Convert Ready Files</button>
         </h2>
-        <div style="max-height:320px; overflow-y:auto;">
+        <div style="max-height:320px; overflow-y:auto; overscroll-behavior:contain;">
           <table>
             <thead>
               <tr>
                 <th>File</th>
                 <th>Type</th>
                 <th>Action</th>
-                <th>Target Output (Next to Source)</th>
+                <th>Target Output</th>
                 <th>Note</th>
               </tr>
             </thead>
@@ -572,13 +714,13 @@
     </div>
 
     <!-- TAB 2: JOBS & REPORTS -->
-    <div id="tab-jobs" class="tab-content">
+    <div id="tab-jobs" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-jobs">
       <div class="card">
         <h2>
           <span>Recent Conversion Batches</span>
           <div style="display:flex; gap:8px;">
-            <button class="btn secondary" onclick="loadJobs()">🔄 Refresh</button>
-            <button class="btn secondary" style="color:#ff8a80; border-color:#5a2d2d;" onclick="clearAllJobs()">🗑 Clear All</button>
+            <button type="button" class="btn secondary" onclick="loadJobs()">Refresh</button>
+            <button type="button" class="btn danger" onclick="clearAllJobs()">Clear Completed</button>
           </div>
         </h2>
         <table>
@@ -601,24 +743,24 @@
       <div class="card" id="job-detail-card" style="display:none;">
         <h2>
           <span id="job-detail-title">Job Details</span>
-          <div style="display:flex; gap:10px; align-items:center;">
-            <label style="font-size:12px; color:var(--muted); display:flex; align-items:center; gap:6px; font-weight:normal;" title="Let the vision model look at preview images when the title is not already known">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <label style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:6px; font-weight:normal;" title="Let the vision model look at preview images when the title is not already known">
               <input type="checkbox" id="use-image-hints" {{ 'checked' if ai_vision_enabled else '' }} /> Image hints
             </label>
-            <a class="btn secondary" id="btn-download-all" href="#" target="_blank">⬇ Download Batch (.zip)</a>
-            <button class="btn purple" onclick="prepareSelectedForManyfold()">🚀 Send Selected to Manyfold Review</button>
+            <a class="btn secondary" id="btn-download-all" href="#" target="_blank">Download Batch (.zip)</a>
+            <button type="button" class="btn" onclick="prepareSelectedForManyfold()">Send to Manyfold</button>
           </div>
         </h2>
         <table>
           <thead>
             <tr>
-              <th><input type="checkbox" id="chk-all-reports" checked onchange="toggleAllReports(this.checked)" /></th>
+              <th><input type="checkbox" id="chk-all-reports" aria-label="Select all reports" checked onchange="toggleAllReports(this.checked)" /></th>
               <th>Source File</th>
               <th>Status</th>
               <th>Source Printer</th>
-              <th>CC2 Target Preset & Plate</th>
+              <th>CC2 Target Preset &amp; Plate</th>
               <th>Filaments (CANVAS)</th>
-              <th>Changes & Warnings</th>
+              <th>Changes &amp; Warnings</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -628,24 +770,24 @@
     </div>
 
     <!-- TAB 3: MANYFOLD UPLOAD & METADATA REVIEW -->
-    <div id="tab-manyfold" class="tab-content">
+    <div id="tab-manyfold" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-manyfold">
       <div class="card">
         <h2>
-          <span>Manyfold 3D Library Metadata Review</span>
-          <div style="display:flex; gap:12px; align-items:center; font-size:12px; font-weight:normal;">
-            <span class="badge high">🟢 High (3MF / datapackage)</span>
-            <span class="badge medium">🟡 Medium (README / Path)</span>
-            <span class="badge ai">🟣 AI Suggestion</span>
-            <a class="btn secondary" href="{{ manyfold_public_url }}" target="_blank">Open Manyfold ↗</a>
+          <span>Manyfold Metadata Review</span>
+          <div style="display:flex; gap:8px; align-items:center; font-size:12px; font-weight:normal; flex-wrap:wrap;">
+            <span class="badge high">High (3MF / datapackage)</span>
+            <span class="badge medium">Medium (README / Path)</span>
+            <span class="badge ai">AI Suggestion</span>
+            <a class="btn secondary" href="{{ manyfold_public_url }}" target="_blank" rel="noopener noreferrer">Open Manyfold</a>
           </div>
         </h2>
-        <p id="manyfold-ai-note" style="font-size:13px; color:var(--muted); margin-top:0;">
-          Select converted files in Tab 2 ("Send Selected to Manyfold Review") or click "Send to Manyfold" on any file or server folder.
+        <p id="manyfold-ai-note" role="status" aria-live="polite" style="font-size:13px; color:var(--text-muted); margin-top:0;">
+          Select converted files in Conversion Jobs ("Send to Manyfold") to review metadata and preview 3D models.
         </p>
         <div id="manyfold-packages-container"></div>
       </div>
     </div>
-  </div>
+  </main>
 
   <!-- Datalists for Manyfold autocomplete -->
   <datalist id="dl-creators"></datalist>
@@ -670,27 +812,27 @@
   <datalist id="dl-collections"></datalist>
 
   <!-- Modal for Detailed Conversion Report -->
-  <div class="modal-backdrop" id="report-modal" onclick="if(event.target===this)closeReportModal()">
+  <div class="modal-backdrop" id="report-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onclick="if(event.target===this)closeReportModal()">
     <div class="modal">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
         <h2 style="margin:0;" id="modal-title">Conversion Report</h2>
-        <button class="btn secondary" onclick="closeReportModal()">✕ Close</button>
+        <button type="button" class="btn secondary" id="btn-close-report" onclick="closeReportModal()" aria-label="Close conversion report">Close</button>
       </div>
       <div id="modal-body"></div>
     </div>
   </div>
 
   <!-- Modal for App Configuration (Manyfold, AI Server, Storage Paths) -->
-  <div class="modal-backdrop" id="settings-modal" onclick="if(event.target===this)closeSettingsModal()">
+  <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" onclick="if(event.target===this)closeSettingsModal()">
     <div class="modal" style="max-width:660px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h2 style="margin:0;">⚙️ Application Settings & Connections</h2>
-        <button class="btn secondary" onclick="closeSettingsModal()">✕ Close</button>
+        <h2 style="margin:0;" id="settings-modal-title">Application Settings &amp; Connections</h2>
+        <button type="button" class="btn secondary" id="btn-close-settings" onclick="closeSettingsModal()" aria-label="Close settings">Close</button>
       </div>
-      <div style="display:flex; gap:8px; margin-bottom:14px; border-bottom:1px solid var(--border); padding-bottom:8px;">
-        <button type="button" class="btn secondary cfg-tab-btn" id="cfg-tab-manyfold" onclick="switchSettingsSection('manyfold')">🗄️ Manyfold</button>
-        <button type="button" class="btn secondary cfg-tab-btn" id="cfg-tab-ai" onclick="switchSettingsSection('ai')">🤖 AI Server</button>
-        <button type="button" class="btn secondary cfg-tab-btn" id="cfg-tab-storage" onclick="switchSettingsSection('storage')">📁 Storage & Paths</button>
+      <div role="tablist" aria-label="Settings sections" style="display:flex; gap:8px; margin-bottom:14px; border-bottom:1px solid var(--border); padding-bottom:10px;">
+        <button type="button" class="btn secondary cfg-tab-btn" role="tab" aria-selected="true" id="cfg-tab-manyfold" onclick="switchSettingsSection('manyfold')">Manyfold</button>
+        <button type="button" class="btn secondary cfg-tab-btn" role="tab" aria-selected="false" id="cfg-tab-ai" onclick="switchSettingsSection('ai')">AI Server</button>
+        <button type="button" class="btn secondary cfg-tab-btn" role="tab" aria-selected="false" id="cfg-tab-storage" onclick="switchSettingsSection('storage')">Storage &amp; Paths</button>
       </div>
 
       <div id="cfg-sec-manyfold" class="cfg-sec">
@@ -781,11 +923,11 @@
         </div>
       </div>
 
-      <div id="settings-modal-status" style="margin-top:12px; font-size:13px;"></div>
+      <div id="settings-modal-status" role="status" aria-live="polite" style="margin-top:12px; font-size:13px;"></div>
       <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-        <button type="button" class="btn secondary" onclick="testManyfoldFromModal()">🔌 Test Manyfold</button>
+        <button type="button" class="btn secondary" onclick="testManyfoldFromModal()">Test Connection</button>
         <div style="display:flex; gap:10px;">
-          <button type="button" class="btn" onclick="saveAllSettings()">💾 Save &amp; Apply Settings</button>
+          <button type="button" class="btn" onclick="saveAllSettings()">Save Settings</button>
         </div>
       </div>
     </div>
@@ -806,15 +948,58 @@
     const tagOptionsByPackage = {};  // per-package tag dropdown values, referenced by index from option handlers
     const tagLookupSeq = {};  // per-package counter used to discard stale tag-search responses
 
-    function switchTab(name) {
+    let lastFocusBeforeModal = null;
+
+    function svgIcon(name) {
+      const paths = {
+        folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+        archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+        mesh: '<polygon points="12 3 21 19 3 19"/>',
+        cube: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
+        eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+        trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+        image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+        file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>'
+      };
+      const inner = paths[name] || paths.file;
+      return `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+    }
+
+    function switchTab(name, focusTab = false) {
+      const map = ['convert', 'jobs', 'manyfold'];
       document.querySelectorAll('.tab-btn').forEach((b, idx) => {
-        const map = ['convert', 'jobs', 'manyfold'];
-        b.classList.toggle('active', map[idx] === name);
+        const isAct = map[idx] === name;
+        b.classList.toggle('active', isAct);
+        b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+        b.setAttribute('tabindex', isAct ? '0' : '-1');
+        if (isAct && focusTab) b.focus();
       });
       document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
       document.getElementById('tab-' + name).classList.add('active');
       if (name === 'jobs') loadJobs();
     }
+
+    function onTabListKeydown(e) {
+      const map = ['convert', 'jobs', 'manyfold'];
+      const curIdx = map.findIndex(name => document.getElementById('tab-btn-' + name).getAttribute('aria-selected') === 'true');
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        switchTab(map[(curIdx + 1) % map.length], true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        switchTab(map[(curIdx - 1 + map.length) % map.length], true);
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (document.getElementById('settings-modal').classList.contains('open')) {
+          closeSettingsModal();
+        } else if (document.getElementById('report-modal').classList.contains('open')) {
+          closeReportModal();
+        }
+      }
+    });
 
     async function refreshStatus() {
       try {
@@ -851,16 +1036,19 @@
         const btn = document.getElementById('cfg-tab-' + s);
         if (el) el.style.display = (s === sec) ? 'block' : 'none';
         if (btn) {
-          btn.style.borderColor = (s === sec) ? 'var(--accent)' : 'var(--border)';
-          btn.style.color = (s === sec) ? 'var(--accent)' : 'var(--text)';
+          btn.setAttribute('aria-selected', s === sec ? 'true' : 'false');
+          btn.style.borderColor = (s === sec) ? 'var(--accent)' : 'var(--border-strong)';
+          btn.style.color = (s === sec) ? 'var(--accent)' : 'var(--text-primary)';
         }
       });
     }
 
-    async function openSettingsModal(section = 'manyfold') {
+    async function openSettingsModal(section = 'manyfold', triggerEl = null) {
+      lastFocusBeforeModal = triggerEl || document.activeElement;
       switchSettingsSection(section);
       document.getElementById('settings-modal-status').innerHTML = '';
       document.getElementById('settings-modal').classList.add('open');
+      setTimeout(() => document.getElementById('btn-close-settings')?.focus(), 10);
       try {
         const res = await fetch('/api/config');
         if (res.ok) {
@@ -892,6 +1080,10 @@
     }
     function closeSettingsModal() {
       document.getElementById('settings-modal').classList.remove('open');
+      if (lastFocusBeforeModal && lastFocusBeforeModal.focus) {
+        lastFocusBeforeModal.focus();
+        lastFocusBeforeModal = null;
+      }
     }
     function openAiConfigModal() { openSettingsModal('ai'); }
 
@@ -980,15 +1172,15 @@
         }
         listEl.innerHTML = d.entries.map((e, idx) => {
           const lowN = e.name.toLowerCase();
-          const icon = e.is_dir ? '📁' : ((lowN.endsWith('.zip') || lowN.endsWith('.rar') || lowN.endsWith('.7z')) ? '🗜️' : ((lowN.endsWith('.stl') || lowN.endsWith('.obj')) ? '📐' : '🧊'));
-          const sizeStr = e.is_dir ? '' : `(${(e.size / 1024 / 1024).toFixed(2)} MB)`;
+          const iconName = e.is_dir ? 'folder' : ((lowN.endsWith('.zip') || lowN.endsWith('.rar') || lowN.endsWith('.7z')) ? 'archive' : ((lowN.endsWith('.stl') || lowN.endsWith('.obj')) ? 'mesh' : 'cube'));
+          const sizeStr = e.is_dir ? '' : `${(e.size / 1024 / 1024).toFixed(2)} MB`;
           const cc2Badge = e.is_cc2 ? '<span class="badge converted" style="margin-left:6px;">CC2</span>' : '';
           // Only the numeric index goes into the handler; the path itself stays in JS-owned state,
           // so a crafted filename containing quotes cannot break out of the attribute.
-          return `<div class="fs-item ${e.is_cc2 ? 'cc2' : ''}" onclick="onFsItemClickByIndex(${idx})">
-            <div>${icon} <strong>${escapeHtml(e.name)}</strong> ${cc2Badge}</div>
-            <div style="color:var(--muted); font-size:12px;">${sizeStr}</div>
-          </div>`;
+          return `<button type="button" class="fs-item ${e.is_cc2 ? 'cc2' : ''}" onclick="onFsItemClickByIndex(${idx})">
+            <span class="fs-item-name">${svgIcon(iconName)} <strong>${escapeHtml(e.name)}</strong> ${cc2Badge}</span>
+            <span class="tabular" style="color:var(--text-muted); font-size:12px; flex-shrink:0;">${sizeStr}</span>
+          </button>`;
         }).join('');
       } catch (e) {}
     }
@@ -1163,8 +1355,8 @@
           <td style="color:var(--muted);">${j.skipped_count}</td>
           <td style="color:var(--red);">${j.failed_count}</td>
           <td style="display:flex; gap:6px;">
-            <button class="btn secondary" onclick="openJobDetail('${j.job_id}')">Inspect Reports</button>
-            <button class="btn secondary" style="color:#ff8a80;" onclick="deleteJob('${j.job_id}')" ${j.status === 'running' ? 'disabled' : ''} title="Remove job & staged upload files">🗑</button>
+            <button type="button" class="btn secondary" onclick="openJobDetail('${j.job_id}')">Inspect Reports</button>
+            <button type="button" class="btn danger icon-only" onclick="deleteJob('${j.job_id}')" ${j.status === 'running' ? 'disabled' : ''} aria-label="Delete job ${escapeHtml(j.title)}" title="Remove job &amp; staged upload files">${svgIcon('trash')}</button>
           </td>
         </tr>
       `).join('');
@@ -1249,8 +1441,8 @@
               ${warnCnt > 0 ? `<span class="badge warn">⚠️ ${warnCnt} warning(s)</span>` : ''}
             </td>
             <td style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="btn secondary" onclick="showReportModal(${idx})">Details</button>
-              ${canDownload ? `<a class="btn" href="/api/download?path=${encodeURIComponent(rawOut)}">⬇ Download</a>` : ''}
+              <button type="button" class="btn secondary" onclick="showReportModal(${idx})">Details</button>
+              ${canDownload ? `<a class="btn secondary" href="/api/download?path=${encodeURIComponent(rawOut)}">Download</a>` : ''}
             </td>
           </tr>
         `;
@@ -1324,12 +1516,18 @@
           <div style="font-size:12px; color:var(--muted); background:#10151e; padding:10px; border-radius:6px;">${droppedList.map(k => `<code>${escapeHtml(k)}</code>`).join(', ')}</div>`;
       }
 
+      lastFocusBeforeModal = document.activeElement;
       document.getElementById('modal-body').innerHTML = html;
       document.getElementById('report-modal').classList.add('open');
+      setTimeout(() => document.getElementById('btn-close-report')?.focus(), 10);
     }
 
     function closeReportModal() {
       document.getElementById('report-modal').classList.remove('open');
+      if (lastFocusBeforeModal && lastFocusBeforeModal.focus) {
+        lastFocusBeforeModal.focus();
+        lastFocusBeforeModal = null;
+      }
     }
 
     async function prepareSelectedForManyfold() {
@@ -1398,11 +1596,11 @@
           : '';
         const filesHtml = (pkg.files || []).map((f, fIdx) => `
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; padding:4px 0;">
-            <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer;">
+            <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer; min-width:0;">
               <input type="checkbox" class="pkg-file-${pIdx}" value="${escapeHtml(f.path)}" ${f.selected ? 'checked' : ''} />
-              <span><strong>${escapeHtml(f.name)}</strong> <span style="color:var(--muted);">(${(f.size/1024/1024).toFixed(2)} MB)</span></span>
+              <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><strong>${escapeHtml(f.name)}</strong> <span class="tabular" style="color:var(--text-muted);">(${(f.size/1024/1024).toFixed(2)} MB)</span></span>
             </label>
-            <button type="button" class="btn secondary" style="padding:2px 8px; font-size:11px;" onclick="window.cc2Preview && window.cc2Preview.previewByPackageFile(${pIdx}, ${fIdx})" title="Preview file">👁</button>
+            <button type="button" class="btn secondary icon-only" onclick="window.cc2Preview && window.cc2Preview.previewByPackageFile(${pIdx}, ${fIdx})" aria-label="Preview ${escapeHtml(f.name)}" title="Preview file">${svgIcon('eye')}</button>
           </div>
         `).join('');
 
@@ -1471,12 +1669,12 @@
                   </div>
                 </div>
                 <div style="margin-top:14px; display:flex; justify-content:flex-end; gap:10px;">
-                  <button class="btn" id="btn-upload-pkg-${pIdx}" onclick="uploadPackageToManyfold(${pIdx})">🚀 Confirm & Upload to Manyfold</button>
+                  <button type="button" class="btn" id="btn-upload-pkg-${pIdx}" onclick="uploadPackageToManyfold(${pIdx})">Upload to Manyfold</button>
                 </div>
               </div>
               <div class="preview-pane">
                 <div class="preview-toolbar">
-                  <span id="pkg-preview-label-${pIdx}" style="font-size:12px; font-weight:600; color:var(--accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:210px;">Preview Window</span>
+                  <span id="pkg-preview-label-${pIdx}" style="font-size:12px; font-weight:600; color:var(--accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;">Preview Window</span>
                   <div style="display:flex; gap:5px;">
                     <button type="button" class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="window.cc2Preview && window.cc2Preview.resetView(${pIdx})" title="Reset camera">Reset</button>
                     <button type="button" class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="window.cc2Preview && window.cc2Preview.toggleWireframe(${pIdx})" title="Toggle wireframe">Wire</button>
@@ -1724,10 +1922,9 @@
     }
 
     function iconForKind(kind) {
-      if (kind === '3d') return '🧊';
-      if (kind === 'image') return '🖼️';
-      if (kind === 'text') return '📄';
-      return '📎';
+      if (kind === '3d') return window.svgIcon ? window.svgIcon('cube') : '';
+      if (kind === 'image') return window.svgIcon ? window.svgIcon('image') : '';
+      return window.svgIcon ? window.svgIcon('file') : '';
     }
 
     function disposeViewer(st) {
@@ -2055,10 +2252,10 @@
           listEl.innerHTML = '<div style="padding:10px; font-size:12px; color:var(--muted);">No previewable files found.</div>';
         } else {
           listEl.innerHTML = allEntries.map((e, idx) => `
-            <div class="preview-file-item" onclick="window.cc2Preview.previewEntry(${pIdx}, ${idx})">
-              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${iconForKind(e.kind)} ${escapeHtml(e.displayName)}</span>
-              <span style="color:var(--muted); flex-shrink:0;">${fmtMB(e.size)}</span>
-            </div>
+            <button type="button" class="preview-file-item" onclick="window.cc2Preview.previewEntry(${pIdx}, ${idx})">
+              <span style="display:inline-flex; align-items:center; gap:6px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${iconForKind(e.kind)} <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(e.displayName)}</span></span>
+              <span class="tabular" style="color:var(--text-muted); flex-shrink:0;">${fmtMB(e.size)}</span>
+            </button>
           `).join('');
         }
       }
