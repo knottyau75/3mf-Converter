@@ -1395,17 +1395,21 @@
       fd.append('relative_paths', JSON.stringify(relPaths));
       fd.append('force', document.getElementById('upload-force').checked ? 'true' : 'false');
 
-      const res = await fetch('/api/convert/upload', {method: 'POST', body: fd});
-      if (!res.ok) {
-        const err = await res.json();
-        statusEl.textContent = 'Error: ' + (err.detail || 'Upload failed');
-        return;
+      try {
+        const res = await fetch('/api/convert/upload', {method: 'POST', body: fd});
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          statusEl.textContent = 'Error: ' + (err.detail || `Upload failed (HTTP ${res.status})`);
+          return;
+        }
+        const d = await res.json();
+        statusEl.textContent = `Started Job #${d.job_id}`;
+        activeJobId = d.job_id;
+        switchTab('jobs');
+        openJobDetail(d.job_id);
+      } catch (e) {
+        statusEl.textContent = 'Error: ' + (e?.message || String(e));
       }
-      const d = await res.json();
-      statusEl.textContent = `Started Job #${d.job_id}`;
-      activeJobId = d.job_id;
-      switchTab('jobs');
-      openJobDetail(d.job_id);
     }
 
     async function loadJobs(refreshDetail = true) {
