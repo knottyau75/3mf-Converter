@@ -11,7 +11,7 @@ venv/
 .env
 .env.*
 !.env.example
-data/
+/data/
 *.db
 *.sqlite3
 deploy.ps1
