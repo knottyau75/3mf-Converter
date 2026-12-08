@@ -141,6 +141,7 @@
     .dot.ok { background: var(--status-ok); }
     .dot.warn { background: var(--status-warn); }
     .dot.err { background: var(--status-err); }
+    .dot.muted { background: var(--text-muted); }
 
     .container {
       max-width: 1380px;
@@ -171,6 +172,11 @@
     .tab-btn.active {
       color: var(--accent);
       border-bottom-color: var(--accent);
+    }
+    .tab-btn:disabled,
+    .tab-btn[aria-disabled="true"] {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
     .tab-content { display: none; }
     .tab-content.active { display: block; }
@@ -634,7 +640,7 @@
     <div class="tabs" role="tablist" aria-label="Workspace sections" onkeydown="onTabListKeydown(event)">
       <button type="button" class="tab-btn active" role="tab" id="tab-btn-convert" aria-selected="true" aria-controls="tab-convert" tabindex="0" onclick="switchTab('convert')">1. Convert Files &amp; Archives</button>
       <button type="button" class="tab-btn" role="tab" id="tab-btn-jobs" aria-selected="false" aria-controls="tab-jobs" tabindex="-1" onclick="switchTab('jobs')">2. Conversion Jobs &amp; Reports</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-btn-manyfold" aria-selected="false" aria-controls="tab-manyfold" tabindex="-1" onclick="switchTab('manyfold')">3. Upload to Manyfold</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-manyfold" aria-selected="false" aria-controls="tab-manyfold" tabindex="-1" onclick="switchTab('manyfold')"{% if not manyfold_active %} disabled aria-disabled="true" title="{{ manyfold_inactive_reason }}"{% endif %}>3. Upload to Manyfold</button>
     </div>
 
     <!-- TAB 1: CONVERT -->
@@ -744,11 +750,11 @@
         <h2>
           <span id="job-detail-title">Job Details</span>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-            <label style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:6px; font-weight:normal;" title="Let the vision model look at preview images when the title is not already known">
-              <input type="checkbox" id="use-image-hints" {{ 'checked' if ai_vision_enabled else '' }} /> Image hints
+            <label id="lbl-use-image-hints" style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:6px; font-weight:normal;{% if not manyfold_active %} opacity:0.55;{% endif %}" title="{{ manyfold_inactive_reason if not manyfold_active else 'Let the vision model look at preview images when the title is not already known' }}">
+              <input type="checkbox" id="use-image-hints" {{ 'checked' if ai_vision_enabled else '' }}{% if not manyfold_active %} disabled{% endif %} /> Image hints
             </label>
             <a class="btn secondary" id="btn-download-all" href="#" target="_blank">Download Batch (.zip)</a>
-            <button type="button" class="btn" onclick="prepareSelectedForManyfold()">Send to Manyfold</button>
+            <button type="button" class="btn" id="btn-send-to-manyfold" onclick="prepareSelectedForManyfold()"{% if not manyfold_active %} disabled aria-disabled="true" title="{{ manyfold_inactive_reason }}"{% endif %}>Send to Manyfold</button>
           </div>
         </h2>
         <table>
@@ -838,6 +844,12 @@
 
       <div id="cfg-sec-manyfold" class="cfg-sec">
         <div class="form-grid">
+          <div class="form-group full">
+            <label style="justify-content:flex-start; gap:8px; color:var(--text);">
+              <input type="checkbox" id="cfg-mf-enabled" {{ 'checked' if manyfold_enabled else '' }} />
+              Enable Manyfold integration (Upload to Manyfold page &amp; buttons)
+            </label>
+          </div>
           <div class="form-group">
             <label>Manyfold Internal URL</label>
             <input type="text" id="cfg-mf-url" placeholder="http://localhost:3214" />
@@ -966,6 +978,10 @@
     let manyfoldCollections = [];
     let manyfoldCreators = [];
     let manyfoldTags = [];
+    let manyfoldEnabled = {{ 'true' if manyfold_enabled else 'false' }};
+    let manyfoldConfigured = {{ 'true' if manyfold_configured else 'false' }};
+    let manyfoldActive = {{ 'true' if manyfold_active else 'false' }};
+    let manyfoldInactiveReason = {{ manyfold_inactive_reason | tojson }};
     let packageTagsMap = {};
     let fsEntries = [];  // current /api/fs/list entries, referenced by index from click handlers
     const tagOptionsByPackage = {};  // per-package tag dropdown values, referenced by index from option handlers
@@ -988,7 +1004,62 @@
       return `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
     }
 
+    function applyManyfoldUiState(mf) {
+      if (mf && typeof mf === 'object') {
+        if (typeof mf.enabled === 'boolean') manyfoldEnabled = mf.enabled;
+        if (typeof mf.configured === 'boolean') manyfoldConfigured = mf.configured;
+        if (typeof mf.active === 'boolean') {
+          manyfoldActive = mf.active;
+        } else {
+          manyfoldActive = Boolean(manyfoldEnabled && manyfoldConfigured);
+        }
+      } else {
+        manyfoldActive = Boolean(manyfoldEnabled && manyfoldConfigured);
+      }
+      manyfoldInactiveReason = !manyfoldEnabled
+        ? 'Manyfold integration is disabled in Settings.'
+        : (!manyfoldConfigured
+            ? 'Configure Manyfold Internal URL, OAuth Client ID, and Client Secret in Settings to enable.'
+            : '');
+
+      const tabBtn = document.getElementById('tab-btn-manyfold');
+      if (tabBtn) {
+        tabBtn.disabled = !manyfoldActive;
+        tabBtn.setAttribute('aria-disabled', manyfoldActive ? 'false' : 'true');
+        tabBtn.title = manyfoldInactiveReason;
+      }
+
+      const sendBtn = document.getElementById('btn-send-to-manyfold');
+      if (sendBtn) {
+        sendBtn.disabled = !manyfoldActive;
+        sendBtn.setAttribute('aria-disabled', manyfoldActive ? 'false' : 'true');
+        sendBtn.title = manyfoldInactiveReason;
+      }
+
+      const imgChk = document.getElementById('use-image-hints');
+      const imgLbl = document.getElementById('lbl-use-image-hints');
+      if (imgChk) imgChk.disabled = !manyfoldActive;
+      if (imgLbl) {
+        imgLbl.style.opacity = manyfoldActive ? '1' : '0.55';
+        imgLbl.title = manyfoldActive
+          ? 'Let the vision model look at preview images when the title is not already known'
+          : manyfoldInactiveReason;
+      }
+
+      document.querySelectorAll('[id^="btn-upload-pkg-"]').forEach(b => {
+        if (b.dataset.uploaded === '1') return;
+        b.disabled = !manyfoldActive;
+        b.title = manyfoldInactiveReason;
+      });
+
+      const tabPanel = document.getElementById('tab-manyfold');
+      if (!manyfoldActive && tabPanel && tabPanel.classList.contains('active')) {
+        switchTab(activeJobId ? 'jobs' : 'convert');
+      }
+    }
+
     function switchTab(name, focusTab = false) {
+      if (name === 'manyfold' && !manyfoldActive) return;
       const map = ['convert', 'jobs', 'manyfold'];
       document.querySelectorAll('.tab-btn').forEach((b, idx) => {
         const isAct = map[idx] === name;
@@ -1003,8 +1074,8 @@
     }
 
     function onTabListKeydown(e) {
-      const map = ['convert', 'jobs', 'manyfold'];
-      const curIdx = map.findIndex(name => document.getElementById('tab-btn-' + name).getAttribute('aria-selected') === 'true');
+      const map = manyfoldActive ? ['convert', 'jobs', 'manyfold'] : ['convert', 'jobs'];
+      const curIdx = Math.max(0, map.findIndex(name => document.getElementById('tab-btn-' + name).getAttribute('aria-selected') === 'true'));
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         switchTab(map[(curIdx + 1) % map.length], true);
@@ -1060,7 +1131,14 @@
         const d = await res.json();
         const mfDot = document.getElementById('dot-manyfold');
         const mfTxt = document.getElementById('txt-manyfold');
-        if (d.manyfold && d.manyfold.online) {
+        applyManyfoldUiState(d.manyfold);
+        if (d.manyfold && d.manyfold.status === 'disabled') {
+          mfDot.className = 'dot muted';
+          mfTxt.textContent = 'Manyfold: Disabled';
+        } else if (d.manyfold && d.manyfold.status === 'unconfigured') {
+          mfDot.className = 'dot muted';
+          mfTxt.textContent = 'Manyfold: Not Configured';
+        } else if (d.manyfold && d.manyfold.online) {
           mfDot.className = 'dot ok';
           const mfCount = Number(d.manyfold.total_models) || 0;
           mfTxt.innerHTML = `Manyfold: <strong>Online (${mfCount} models)</strong>`;
@@ -1108,6 +1186,7 @@
         if (res.ok) {
           const d = await res.json();
           const c = d.config || {};
+          document.getElementById('cfg-mf-enabled').checked = c.manyfold_enabled !== false;
           document.getElementById('cfg-mf-url').value = c.manyfold_url || '';
           document.getElementById('cfg-mf-public-url').value = c.manyfold_public_url || '';
           document.getElementById('cfg-mf-client-id').value = c.manyfold_client_id || '';
@@ -1145,6 +1224,7 @@
       const st = document.getElementById('settings-modal-status');
       st.innerHTML = '<span style="color:var(--yellow);">Saving & verifying connections...</span>';
       const payload = {
+        manyfold_enabled: document.getElementById('cfg-mf-enabled').checked,
         manyfold_url: document.getElementById('cfg-mf-url').value.trim(),
         manyfold_public_url: document.getElementById('cfg-mf-public-url').value.trim(),
         manyfold_client_id: document.getElementById('cfg-mf-client-id').value.trim(),
@@ -1181,6 +1261,11 @@
       }
       document.getElementById('cfg-ai-clear-key').checked = false;
       if (d.config) {
+        applyManyfoldUiState({
+          enabled: d.config.manyfold_enabled,
+          configured: d.config.manyfold_configured,
+          active: d.config.manyfold_active,
+        });
         document.getElementById('cfg-mf-secret-badge').textContent = d.config.has_manyfold_secret ? '(Saved)' : '(Not set)';
         document.getElementById('cfg-ai-key-badge').textContent = d.config.has_openwebui_api_key ? '(Saved)' : '(Not set)';
         const openMfLink = document.getElementById('btn-open-manyfold');
@@ -1608,6 +1693,10 @@
     }
 
     async function prepareSelectedForManyfold() {
+      if (!manyfoldActive) {
+        alert(manyfoldInactiveReason || 'Manyfold integration is disabled or not configured.');
+        return;
+      }
       const selectedPaths = [];
       document.querySelectorAll('.chk-rep').forEach(chk => {
         if (chk.checked) {
@@ -1982,6 +2071,8 @@
         }
         const d = await res.json();
         statusEl.innerHTML = `<a class="btn" href="${escapeHtml(d.model_url)}" target="_blank">✅ Uploaded! View in Manyfold ↗</a> <span style="font-size:12px; color:var(--muted); margin-left:6px;">(Cleared from App)</span>`;
+        btn.dataset.uploaded = '1';
+        btn.title = '';
         btn.textContent = 'Start Again';
         btn.classList.add('secondary');
         btn.onclick = () => {
@@ -1994,7 +2085,7 @@
       } catch (e) {
         statusEl.innerHTML = `<span class="badge failed">Network error: ${escapeHtml(e?.message || String(e))}</span>`;
       } finally {
-        btn.disabled = false;
+        btn.disabled = (btn.dataset.uploaded !== '1' && !manyfoldActive);
       }
       loadJobs();
     }

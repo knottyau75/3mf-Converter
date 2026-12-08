@@ -199,6 +199,9 @@ class Settings:
             else None
         )
     )
+    manyfold_enabled: bool = field(
+        default_factory=lambda: os.environ.get("MANYFOLD_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
+    )
     manyfold_url: str = field(default_factory=lambda: os.environ.get("MANYFOLD_URL", "http://localhost:3214").rstrip("/"))
     manyfold_public_url: str = field(
         default_factory=lambda: os.environ.get("MANYFOLD_PUBLIC_URL", "").rstrip("/")
@@ -270,10 +273,23 @@ class Settings:
             return ""
         return secret
 
+    def is_manyfold_configured(self) -> bool:
+        """True when Manyfold Internal URL, OAuth Client ID, and a valid origin-bound Client Secret are set."""
+        return bool(
+            self.manyfold_url.strip()
+            and self.manyfold_client_id.strip()
+            and self.effective_manyfold_secret()
+        )
+
+    def is_manyfold_active(self) -> bool:
+        """True when Manyfold integration is enabled AND required OAuth settings are filled out."""
+        return bool(self.manyfold_enabled and self.is_manyfold_configured())
+
     def snapshot_state(self) -> dict[str, Any]:
         return {
             "allowed_roots": list(self.allowed_roots),
             "uploads_converted_dir": self.uploads_converted_dir,
+            "manyfold_enabled": self.manyfold_enabled,
             "manyfold_url": self.manyfold_url,
             "manyfold_public_url": self.manyfold_public_url,
             "manyfold_client_id": self.manyfold_client_id,
@@ -296,6 +312,11 @@ class Settings:
     def validate_updates(self, updates: dict[str, Any]) -> dict[str, Any]:
         """Validate all incoming settings fields before mutating state or disk."""
         validated: dict[str, Any] = {}
+        if "manyfold_enabled" in updates and updates["manyfold_enabled"] is not None:
+            v = updates["manyfold_enabled"]
+            validated["manyfold_enabled"] = (
+                v if isinstance(v, bool) else str(v).strip().lower() not in ("0", "false", "no", "off")
+            )
         if "manyfold_url" in updates and updates["manyfold_url"] is not None:
             raw_mf = str(updates["manyfold_url"]).strip()
             if raw_mf:
@@ -360,6 +381,11 @@ class Settings:
         new_mf_url = str(updates.get("manyfold_url", "")).strip().rstrip("/")
         mf_url_changed = bool(new_mf_url) and url_origin(new_mf_url) != prev_mf_origin
 
+        if "manyfold_enabled" in updates and updates["manyfold_enabled"] is not None:
+            val = updates["manyfold_enabled"]
+            self.manyfold_enabled = (
+                val if isinstance(val, bool) else str(val).strip().lower() not in ("0", "false", "no", "off")
+            )
         if new_mf_url:
             self.manyfold_url = new_mf_url
         if "manyfold_public_url" in updates:
@@ -479,6 +505,9 @@ class Settings:
             has_ow_key = bool(self.openwebui_api_key)
 
         return {
+            "manyfold_enabled": self.manyfold_enabled,
+            "manyfold_configured": self.is_manyfold_configured(),
+            "manyfold_active": self.is_manyfold_active(),
             "manyfold_url": self.manyfold_url,
             "manyfold_public_url": self.manyfold_public_url,
             "effective_manyfold_public_url": self.effective_manyfold_public_url(),

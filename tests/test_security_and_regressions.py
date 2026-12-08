@@ -537,6 +537,10 @@ def test_raw_rar_and_7z_never_attached_for_manyfold(tmp_path: Path, monkeypatch)
     try:
         monkeypatch.delenv("CC2_ADMIN_TOKEN", raising=False)
         monkeypatch.setattr(settings, "allowed_roots", [tmp_path])
+        monkeypatch.setattr(settings, "manyfold_enabled", True)
+        monkeypatch.setattr(settings, "manyfold_client_id", "test-cid")
+        monkeypatch.setattr(settings, "manyfold_client_secret", "test-sec")
+        monkeypatch.setattr(settings, "manyfold_secret_origin", "")
 
         raw_rar = tmp_path / "dragon.rar"
         raw_rar.write_bytes(b"Rar!\x1a\x07\x00dummy")

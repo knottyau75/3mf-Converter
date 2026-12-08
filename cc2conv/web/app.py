@@ -65,6 +65,67 @@ app = FastAPI(title="Elegoo CC2 3MF Converter & Manyfold Sync", version="1.0.0",
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 mf_client = ManyfoldClient()
+_DEFAULT_MF_CLIENT = mf_client
+
+
+def _is_manyfold_configured() -> bool:
+    if settings.is_manyfold_configured():
+        return True
+    if mf_client is not _DEFAULT_MF_CLIENT:
+        return bool(mf_client.base_url.strip() and mf_client.client_id.strip() and mf_client.client_secret.strip())
+    return False
+
+
+def _manyfold_inactive_reason() -> str:
+    if not settings.manyfold_enabled:
+        return "Manyfold integration is disabled in Settings."
+    if not _is_manyfold_configured():
+        return "Manyfold settings (Internal URL, OAuth Client ID, and Client Secret) are not configured."
+    return ""
+
+
+async def _get_manyfold_status(creds_required: bool = False) -> dict[str, Any]:
+    configured = _is_manyfold_configured()
+    enabled = bool(settings.manyfold_enabled)
+    if not enabled:
+        return {
+            "online": False,
+            "enabled": False,
+            "configured": configured,
+            "active": False,
+            "status": "disabled",
+            "url": settings.manyfold_url,
+            "error": "Disabled in Settings",
+        }
+    if creds_required:
+        return {
+            "online": False,
+            "enabled": True,
+            "configured": False,
+            "active": False,
+            "status": "unconfigured",
+            "credentials_required": True,
+            "url": settings.manyfold_url,
+            "error": "Manyfold URL changed; re-enter OAuth client secret to connect.",
+        }
+    if not configured:
+        return {
+            "online": False,
+            "enabled": True,
+            "configured": False,
+            "active": False,
+            "status": "unconfigured",
+            "url": settings.manyfold_url,
+            "error": "Manyfold OAuth credentials not configured",
+        }
+    if mf_client is _DEFAULT_MF_CLIENT:
+        mf_client.reload_from_settings()
+    stat = await mf_client.check_connection()
+    stat["enabled"] = True
+    stat["configured"] = True
+    stat["active"] = True
+    stat["status"] = "online" if stat.get("online") else "offline"
+    return stat
 
 
 def _extract_request_admin_token(request: Request) -> str:
@@ -164,6 +225,7 @@ class AdminSessionRequest(BaseModel):
 
 
 class AppConfigRequest(BaseModel):
+    manyfold_enabled: bool | None = None
     manyfold_url: str | None = None
     manyfold_public_url: str | None = None
     manyfold_client_id: str | None = None
@@ -211,12 +273,20 @@ async def healthz() -> dict[str, Any]:
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request) -> HTMLResponse:
     roots = await run_in_threadpool(_describe_roots)
+    mf_configured = _is_manyfold_configured()
+    mf_enabled = bool(settings.manyfold_enabled)
+    mf_active = bool(mf_enabled and mf_configured)
+    mf_reason = _manyfold_inactive_reason()
     return templates.TemplateResponse(
         request,
         "index.html",
         {
             "allowed_roots": roots,
             "manyfold_public_url": settings.effective_manyfold_public_url(),
+            "manyfold_enabled": mf_enabled,
+            "manyfold_configured": mf_configured,
+            "manyfold_active": mf_active,
+            "manyfold_inactive_reason": mf_reason,
             "ai_vision_enabled": settings.ai_vision_enabled,
             "auth_enabled": bool(settings.effective_admin_token()),
         },
@@ -225,7 +295,7 @@ async def index(request: Request) -> HTMLResponse:
 
 @app.get("/api/status")
 async def api_status() -> dict[str, Any]:
-    mf_stat = await mf_client.check_connection()
+    mf_stat = await _get_manyfold_status()
     ai_stat = await check_ai_server_status()
     roots = await run_in_threadpool(_describe_roots)
     return {
@@ -742,6 +812,9 @@ def api_download_job_zip(job_id: str):
 @app.get("/api/manyfold/options")
 async def api_manyfold_options() -> dict[str, Any]:
     """Return existing Manyfold creators, collections, and tags for dropdowns in the UI."""
+    reason = _manyfold_inactive_reason()
+    if reason:
+        return {"online": False, "error": reason, "creators": [], "collections": [], "tags": []}
     try:
         creators, collections, tags = await asyncio.gather(
             mf_client.list_creators(),
@@ -756,6 +829,8 @@ async def api_manyfold_options() -> dict[str, Any]:
 @app.get("/api/manyfold/tags")
 async def api_manyfold_tags(q: str = Query("")) -> dict[str, Any]:
     """Live search endpoint for Manyfold tags."""
+    if _manyfold_inactive_reason():
+        return {"tags": []}
     tags = await mf_client.list_tags(query=q)
     return {"tags": tags}
 
@@ -873,16 +948,7 @@ async def _save_config_transactional(req: AppConfigRequest, raw_updates: dict[st
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     mf_client.reload_from_settings()
-    if mf_creds_required:
-        # Never probe a newly changed Manyfold URL with old/cleared credentials
-        mf_stat: dict[str, Any] = {
-            "online": False,
-            "credentials_required": True,
-            "url": settings.manyfold_url,
-            "error": "Manyfold URL changed; re-enter OAuth client secret to connect.",
-        }
-    else:
-        mf_stat = await mf_client.check_connection()
+    mf_stat = await _get_manyfold_status(creds_required=mf_creds_required)
 
     ow_changed_without_key = (
         "openwebui_url" in validated
@@ -1007,6 +1073,9 @@ async def api_manyfold_prepare(req: ManyfoldPrepareRequest) -> dict[str, Any]:
     # Group paths by their package container (a .zip is its own group; files in the same folder share a group).
     # Grouping touches the filesystem for every path, so it runs in a threadpool.
     grouped_targets = await run_in_threadpool(_group_prepare_targets, req.paths)
+    inactive_reason = _manyfold_inactive_reason()
+    if inactive_reason:
+        raise HTTPException(status_code=400, detail=inactive_reason)
 
     packages: list[dict[str, Any]] = []
     ai_status_note = ""
@@ -1083,6 +1152,9 @@ async def api_manyfold_upload(req: ManyfoldUploadRequest) -> dict[str, Any]:
     if not req.title.strip():
         raise HTTPException(status_code=400, detail="Model Title is required")
     fps = await run_in_threadpool(_resolve_upload_file_paths, req.file_paths)
+    inactive_reason = _manyfold_inactive_reason()
+    if inactive_reason:
+        raise HTTPException(status_code=400, detail=inactive_reason)
     if not fps and not req.existing_model_id:
         raise HTTPException(status_code=400, detail="No valid files selected for upload")
 

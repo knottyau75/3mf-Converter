@@ -307,6 +307,10 @@ def test_loose_stl_and_obj_unified_pipeline(tmp_path: Path, monkeypatch):
     # 2. /api/fs/list + /api/convert/upload + /api/manyfold/prepare
     monkeypatch.setattr(settings, "uploads_converted_dir", tmp_path / "uploads")
     monkeypatch.setattr(settings, "allowed_roots", [tmp_path])
+    monkeypatch.setattr(settings, "manyfold_enabled", True)
+    monkeypatch.setattr(settings, "manyfold_client_id", "test-cid")
+    monkeypatch.setattr(settings, "manyfold_client_secret", "test-sec")
+    monkeypatch.setattr(settings, "manyfold_secret_origin", "")
 
     client = TestClient(app)
     fs_resp = client.get("/api/fs/list", params={"path": str(model_dir)})
@@ -530,6 +534,10 @@ def test_manyfold_endpoints_reject_paths_outside_allow_list(tmp_path: Path, monk
     (allowed / "model.txt").write_text("hello", encoding="utf-8")
     monkeypatch.setattr(settings, "allowed_roots", [allowed])
     monkeypatch.setattr(settings, "uploads_converted_dir", tmp_path / "uploads")
+    monkeypatch.setattr(settings, "manyfold_enabled", True)
+    monkeypatch.setattr(settings, "manyfold_client_id", "test-cid")
+    monkeypatch.setattr(settings, "manyfold_client_secret", "test-sec")
+    monkeypatch.setattr(settings, "manyfold_secret_origin", "")
 
     async def _no_list(*args, **kwargs):
         return []  # keep the test off the network

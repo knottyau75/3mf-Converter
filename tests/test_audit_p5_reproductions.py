@@ -62,4 +62,4 @@ def test_packaging_notices_and_ui_accessibility_and_button_recovery() -> None:
     html = (REPO_ROOT / "cc2conv" / "web" / "templates" / "index.html").read_text(encoding="utf-8")
     assert 'id="dropzone"' in html
     assert 'aria-label="Choose or drop files to convert"' not in html
-    assert "finally {\n        btn.disabled = false;" in html or "finally {\r\n        btn.disabled = false;" in html
+    assert "finally {\n        btn.disabled =" in html or "finally {\r\n        btn.disabled =" in html

@@ -153,7 +153,7 @@ A self-hosted 3D model processing pipeline built for **Elegoo Centauri Carbon 2 
 ### Web UI Settings (`Settings`)
 Click **Settings** (or the **Manyfold** / **AI Server** status pills) in the top-right header to configure connections at runtime:
 
-- **Manyfold Tab**: Internal URL, Public Browser URL (leave blank to use the Internal URL—stays blank when saved so "Open Manyfold" follows Internal URL changes), OAuth Client ID & Secret (masked once saved; automatically cleared if you change the Manyfold URL), Libraries Mount, SQLite DB Path, plus **Test Connection**.
+- **Manyfold Tab**: **Enable Manyfold integration** checkbox (uncheck to disable the Upload to Manyfold page and buttons even when credentials are saved; the page and buttons also auto-disable whenever Internal URL, OAuth Client ID, or Client Secret are not filled out), Internal URL, Public Browser URL (leave blank to use the Internal URL—stays blank when saved so "Open Manyfold" follows Internal URL changes), OAuth Client ID & Secret (masked once saved; automatically cleared if you change the Manyfold URL), Libraries Mount, SQLite DB Path, plus **Test Connection**.
 - **AI Server Tab**: OpenWebUI URL, Direct Ollama URL, OpenWebUI Email/Password Sign-In or API Key (with option to clear stored key), Text Model, Vision Model, and Enable Vision toggle.
 - **Storage & Paths Tab**: `ALLOWED_ROOTS`, `UPLOADS_CONVERTED_DIR`, and `WORKERS` (`1–32`).
 
@@ -181,6 +181,7 @@ Click **Save Settings** to validate all fields atomically and persist them to `D
 | `MANYFOLD_CONFIG_HOST_DIR` | `./manyfold-config` | Host path containing Manyfold's SQLite DB (and `-wal`/`-shm` files), mounted read-only at `/manyfold-config` |
 | `MANYFOLD_LIBRARIES_MOUNT` | `/libraries` | Container path to Manyfold libraries (optional fallback for tag scan & existing-model detection) |
 | `MANYFOLD_DB_PATH` | `/manyfold-config/manyfold.sqlite3` | Container path to Manyfold's SQLite DB for live tag lookup |
+| `MANYFOLD_ENABLED` | `1` | Set to `0` (or uncheck in Settings) to disable the Upload to Manyfold tab and buttons |
 | `MANYFOLD_URL` | `http://host.docker.internal:3214` (`http://localhost:3214` outside Docker) | Manyfold API base URL |
 | `MANYFOLD_PUBLIC_URL` | *(falls back to `MANYFOLD_URL`)* | Public URL used for browser links ("Open Manyfold" / "View in Manyfold") |
 | `MANYFOLD_CLIENT_ID` | *(empty)* | Manyfold OAuth2 Application Client ID |
