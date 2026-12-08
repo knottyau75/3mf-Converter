@@ -1982,6 +1982,14 @@
         }
         const d = await res.json();
         statusEl.innerHTML = `<a class="btn" href="${escapeHtml(d.model_url)}" target="_blank">✅ Uploaded! View in Manyfold ↗</a> <span style="font-size:12px; color:var(--muted); margin-left:6px;">(Cleared from App)</span>`;
+        btn.textContent = 'Start Again';
+        btn.classList.add('secondary');
+        btn.onclick = () => {
+          const upStatus = document.getElementById('upload-status');
+          if (upStatus) upStatus.textContent = '';
+          switchTab('convert', true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
         refreshStatus();
       } catch (e) {
         statusEl.innerHTML = `<span class="badge failed">Network error: ${escapeHtml(e?.message || String(e))}</span>`;
