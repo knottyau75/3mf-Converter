@@ -1,0 +1,11 @@
+.git/
+.gitignore
+/data/
+tests/
+.env
+.env.*
+deploy.ps1
+__pycache__/
+.pytest_cache/
+*.tar
+*.log
