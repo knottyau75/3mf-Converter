@@ -592,10 +592,11 @@ class ManyfoldClient:
                     patch_payload["links"] = [{"url": source_url}]
                 if creator_uri:
                     patch_payload["creator"] = {"@id": creator_uri, "@type": "Organization"}
-                if collection_uri:
-                    patch_payload["isPartOf"] = [{"@id": collection_uri, "@type": "Collection"}]
-                elif existing_model_id:
-                    patch_payload["isPartOf"] = []
+                if existing_model_id:
+                    if collection_uri:
+                        patch_payload["isPartOf"] = [{"@id": collection_uri, "@type": "Collection"}]
+                    else:
+                        patch_payload["isPartOf"] = []
                 if tags is not None:
                     patch_payload["keywords"] = tags
                 if license_spdx:
