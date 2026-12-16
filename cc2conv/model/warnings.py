@@ -59,6 +59,16 @@ WARNING_CATALOG: dict[str, dict[str, str]] = {
             "percentage line width) was ignored safely."
         ),
     },
+    "FILAMENT_SLOT_REMAP_RECOMMENDED": {
+        "code": "FILAMENT_SLOT_REMAP_RECOMMENDED",
+        "severity": SEVERITY_INFO,
+        "title": "Used filament sits in slot #5 or higher (<= 4 used total)",
+        "description": (
+            "Project uses 4 or fewer filaments total, so no mid-print manual swaps are required, "
+            "but at least one used filament sits in slot #5 or higher and should be mapped to an "
+            "active CANVAS tray (1-4) in ElegooSlicer."
+        ),
+    },
     "FILAMENT_COUNT_EXCEEDS_CANVAS": {
         "code": "FILAMENT_COUNT_EXCEEDS_CANVAS",
         "severity": SEVERITY_HOLD,

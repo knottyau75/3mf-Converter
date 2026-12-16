@@ -296,9 +296,9 @@ def apply_hybrid_process_mapping(ir: ProjectIR) -> tuple[dict[str, Any], set[str
             modified_keys.add(key)
             ir.report.carried_settings[key] = norm_val
 
-    # Multi-color prime tower handling
+    # Multi-color prime tower handling (only enable when >1 filament is actually used)
     used_filaments = [f for f in ir.filaments if f.used]
-    if len(ir.filaments) > 1 or len(used_filaments) > 1:
+    if len(used_filaments) > 1 or (not used_filaments and len(ir.filaments) > 1):
         base_proc["enable_prime_tower"] = "1"
         base_proc["flush_into_infill"] = src.get("flush_into_infill", "1")
         base_proc["flush_into_support"] = src.get("flush_into_support", "1")

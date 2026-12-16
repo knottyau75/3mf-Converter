@@ -111,19 +111,82 @@ def _extruder_from_paint_nibble(nibble: str) -> int | None:
     return None
 
 
+def _parse_positive_slot(val: object) -> int:
+    if isinstance(val, list):
+        val = val[0] if val else 0
+    s = str(val if val is not None else "0").strip()
+    try:
+        idx = int(float(s))
+    except (TypeError, ValueError):
+        return 0
+    return idx if idx >= 1 else 0
+
+
+def _is_truthy_flag(val: object) -> bool:
+    if isinstance(val, list):
+        val = val[0] if val else ""
+    return str(val if val is not None else "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def compute_used_extruders(ir: ProjectIR) -> set[int]:
-    """Derive 1-based filament slot indices actually referenced by objects, parts, or painted triangles."""
+    """Derive 1-based filament slot indices actually referenced by objects, parts, painted triangles, or active settings."""
     used: set[int] = set()
+    supports_active = (
+        _is_truthy_flag(ir.source_settings.get("enable_support"))
+        or _parse_positive_slot(ir.source_settings.get("raft_layers")) >= 1
+    )
+
     for obj in ir.objects:
         if obj.extruder >= 1:
             used.add(obj.extruder)
+        if _is_truthy_flag(obj.overrides.get("enable_support")) or _parse_positive_slot(obj.overrides.get("raft_layers")) >= 1:
+            supports_active = True
+        for fk in ("wall_filament", "sparse_infill_filament", "solid_infill_filament"):
+            f_idx = _parse_positive_slot(obj.overrides.get(fk))
+            if f_idx >= 1:
+                used.add(f_idx)
+
         for pt in obj.parts:
             if pt.extruder >= 1:
                 used.add(pt.extruder)
+            if (
+                pt.subtype == "support_enforcer"
+                or _is_truthy_flag(pt.overrides.get("enable_support"))
+                or (pt.raw_model_xml and b'paint_supports="' in pt.raw_model_xml)
+            ):
+                supports_active = True
+            for fk in ("wall_filament", "sparse_infill_filament", "solid_infill_filament"):
+                f_idx = _parse_positive_slot(pt.overrides.get(fk))
+                if f_idx >= 1:
+                    used.add(f_idx)
             for tri in pt.triangles:
+                if tri.get("paint_supports"):
+                    supports_active = True
                 pc = tri.get("paint_color")
                 if pc:
                     ext = _extruder_from_paint_nibble(str(pc))
                     if ext is not None:
                         used.add(ext)
+
+    for fk in ("wall_filament", "sparse_infill_filament", "solid_infill_filament"):
+        f_idx = _parse_positive_slot(ir.source_settings.get(fk))
+        if f_idx >= 1:
+            used.add(f_idx)
+
+    if supports_active:
+        for sfk in ("support_filament", "support_interface_filament"):
+            f_idx = _parse_positive_slot(ir.source_settings.get(sfk))
+            if f_idx >= 1:
+                used.add(f_idx)
+            for obj in ir.objects:
+                of_idx = _parse_positive_slot(obj.overrides.get(sfk))
+                if of_idx >= 1:
+                    used.add(of_idx)
+                for pt in obj.parts:
+                    pf_idx = _parse_positive_slot(pt.overrides.get(sfk))
+                    if pf_idx >= 1:
+                        used.add(pf_idx)
+
+    if not used and ir.objects:
+        used.add(1)
     return used

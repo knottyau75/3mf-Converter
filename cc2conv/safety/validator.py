@@ -72,19 +72,42 @@ def validate_and_clamp(
     """
     lim = CC2_LIMITS
 
-    # 1. Check CANVAS 4-slot limit (user decision: keep all colors, warn if > 4)
+    # 1. Check CANVAS 4-slot limit against actually USED filaments (keep all listed colours in output)
     num_fils = len(ir.filaments)
-    if num_fils > lim.canvas_slots:
-        extra_slots = ", ".join(f"#{f.index} ({f.colour})" for f in ir.filaments[lim.canvas_slots :])
+    used_fils = [f for f in ir.filaments if f.used]
+    if not used_fils and ir.filaments:
+        used_fils = [ir.filaments[0]]
+    num_used = len(used_fils)
+    if num_used > lim.canvas_slots:
+        overflow_used = used_fils[lim.canvas_slots :]
+        extra_slots = ", ".join(f"#{f.index} ({f.colour})" for f in overflow_used)
+        listed_note = f" (of {num_fils} listed)" if num_fils != num_used else ""
         ir.report.add_warning(
             "FILAMENT_COUNT_EXCEEDS_CANVAS",
-            f"Project uses {num_fils} filaments (> {lim.canvas_slots} CANVAS slots). Kept all {num_fils} colours; manual filament swaps required for slots: {extra_slots}.",
+            f"Project uses {num_used} filaments{listed_note} (> {lim.canvas_slots} CANVAS slots). Kept all {num_fils} colours; manual filament swaps required for slots: {extra_slots}.",
             context={
-                "filament_count": num_fils,
+                "filament_count": num_used,
+                "listed_filament_count": num_fils,
                 "canvas_slots": lim.canvas_slots,
-                "extra_slots": [f.index for f in ir.filaments[lim.canvas_slots :]],
+                "used_slots": [f.index for f in used_fils],
+                "extra_slots": [f.index for f in overflow_used],
             },
         )
+    else:
+        high_used = [f for f in used_fils if f.index > lim.canvas_slots]
+        if high_used:
+            remap_slots = ", ".join(f"#{f.index} ({f.colour})" for f in high_used)
+            ir.report.add_warning(
+                "FILAMENT_SLOT_REMAP_RECOMMENDED",
+                f"Project uses {num_used} of {num_fils} listed filaments (fits within {lim.canvas_slots} CANVAS slots), but used slot(s) {remap_slots} sit above slot #{lim.canvas_slots}; map them to active CANVAS trays 1–{lim.canvas_slots} in ElegooSlicer.",
+                context={
+                    "filament_count": num_used,
+                    "listed_filament_count": num_fils,
+                    "canvas_slots": lim.canvas_slots,
+                    "used_slots": [f.index for f in used_fils],
+                    "high_slots": [f.index for f in high_used],
+                },
+            )
 
     # 2. Clamp layer height & initial layer height
     lh = _to_float(process_cfg.get("layer_height"), 0.20)
@@ -137,10 +160,13 @@ def validate_and_clamp(
             process_cfg[wk] = _fmt_num(clamped_w)
             modified_keys.add(wk)
 
-    # 4. Determine minimum volumetric flow ceiling across all active filaments
+    # 4. Determine minimum volumetric flow ceiling across all active (used) filaments
+    active_zero_indices = {f.index - 1 for f in used_fils}
     min_max_flow = 22.0
     limiting_filament_name = "Elegoo PLA Basic @ECC2"
     for idx, f_cfg in enumerate(filament_cfgs):
+        if active_zero_indices and idx not in active_zero_indices:
+            continue
         mvs = _to_float(f_cfg.get("filament_max_volumetric_speed"), 18.0)
         if mvs > 0 and mvs < min_max_flow:
             min_max_flow = mvs

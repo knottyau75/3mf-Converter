@@ -177,8 +177,30 @@ brim_width = 6
     assert rep_cura.carried_settings.get("sparse_infill_density") == "30%"
     assert rep_cura.carried_settings.get("enable_support") == "1"
 
-    # 2. Build a synthetic 8-color Bambu H2D 3MF with unsafe speed (400 mm/s) & 0.04 mm layer height
+    # 2. Build a synthetic 8-color Bambu H2D 3MF (all 8 slots actively used) with unsafe speed (400 mm/s) & 0.04 mm layer height
     h2d_3mf = tmp_path / "bambu_8color.3mf"
+    h2d_objs_xml = "\n".join(
+        f'  <object id="{i}" name="Part{i}" type="model"><mesh>'
+        '<vertices><vertex x="0" y="0" z="0"/><vertex x="12" y="0" z="0"/><vertex x="0" y="12" z="0"/><vertex x="0" y="0" z="12"/></vertices>'
+        '<triangles><triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/><triangle v1="1" v2="2" v3="3"/><triangle v1="0" v2="2" v3="3"/></triangles>'
+        "</mesh></object>"
+        for i in range(1, 9)
+    )
+    h2d_items_xml = "\n".join(
+        f'  <item objectid="{i}" transform="1 0 0 0 1 0 0 0 1 {20 + (i - 1) * 24} 100 0"/>'
+        for i in range(1, 9)
+    )
+    h2d_model_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+        f" <resources>\n{h2d_objs_xml}\n </resources>\n"
+        f" <build>\n{h2d_items_xml}\n </build>\n</model>"
+    )
+    h2d_ms_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n'
+        + "\n".join(f'  <object id="{i}"><metadata key="extruder" value="{i}"/></object>' for i in range(1, 9))
+        + "\n</config>"
+    )
     h2d_cfg = {
         "printer_model": "Bambu Lab H2D",
         "nozzle_diameter": ["0.4"],
@@ -191,7 +213,8 @@ brim_width = 6
         "filament_settings_id": ["Bambu PLA Silk @BBL H2D"] * 8,
     }
     with zipfile.ZipFile(h2d_3mf, "w") as z:
-        z.writestr("3D/3dmodel.model", model_xml)
+        z.writestr("3D/3dmodel.model", h2d_model_xml)
+        z.writestr("Metadata/model_settings.config", h2d_ms_xml)
         z.writestr("Metadata/project_settings.config", json.dumps(h2d_cfg))
 
     h2d_out = tmp_path / "bambu_8color - CC2.3mf"

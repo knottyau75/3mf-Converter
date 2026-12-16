@@ -399,7 +399,8 @@ Every per-file report includes:
 | `OBJECTS_REPACKED` | `info` | Note & carry on | Overlapping or out-of-bounds objects shelf-packed onto the `256×256 mm` plate (`plate_id`, `reason` in `"overlap" \| "out_of_bounds"`) |
 | `PLATES_OVERFLOW_REPACKED` | `info` | Note & carry on | Source plate overflowed `256×256 mm` bed and objects were spread across additional plates (`source_plates`, `target_plates`) |
 | `MALFORMED_SETTING_IGNORED` | `info` | Note & carry on | Non-fatal malformed source setting (e.g., invalid `%` line width) ignored safely (`key`, `raw_value`) |
-| `FILAMENT_COUNT_EXCEEDS_CANVAS` | `hold` | Hold for review | Project uses `> 4` filaments; manual swaps required beyond 4 CANVAS slots (`filament_count`, `canvas_slots`, `extra_slots`) |
+| `FILAMENT_SLOT_REMAP_RECOMMENDED` | `info` | Note & carry on | Project uses `<= 4` filaments total (fits CANVAS without mid-print swaps), but a used filament sits at slot `#5+` and should be mapped to trays `1–4` (`filament_count`, `listed_filament_count`, `canvas_slots`, `used_slots`, `high_slots`) |
+| `FILAMENT_COUNT_EXCEEDS_CANVAS` | `hold` | Hold for review | Project actively uses `> 4` filaments; manual swaps required beyond 4 CANVAS slots (`filament_count`, `listed_filament_count`, `canvas_slots`, `used_slots`, `extra_slots`) |
 | `UNKNOWN_MATERIAL_MAPPED_TO_PLA` | `hold` | Hold for review | Unrecognized polymer mapped to `Elegoo PLA Basic @ECC2` (`slot`, `source_material`, `target_preset`) |
 | `SUPPORT_MATERIAL_MAPPED_TO_PLA` | `hold` | Hold for review | Dedicated/soluble support filament (`PVA`/`BVOH`/`HIPS`/`Support`) mapped to `Elegoo PLA @ECC2` (`slot`, `source_material`, `target_preset`) |
 | `TPU_BYPASS_CANVAS` | `hold` | Hold for review | TPU filament (`85A`/`90A`/`95A`/`Rapid`/`72D`/`AMS`) requiring direct spool feed or CANVAS check (`slot`, `subtype`, `source_material`, `target_preset`) |

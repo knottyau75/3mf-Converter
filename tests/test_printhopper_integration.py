@@ -93,11 +93,18 @@ def test_healthz_capabilities_and_warning_codes_catalog(monkeypatch: pytest.Monk
 
 
 def test_all_ten_warning_codes_and_legacy_compatibility(tmp_path: Path) -> None:
-    # 1 & 2 & 6 & 7 & 8 & 9: Clamped setting, 0.6mm nozzle rescale, >4 filaments, unknown material, support, and TPU
+    # 1 & 2 & 6 & 7 & 8 & 9: Clamped setting, 0.6mm nozzle rescale, >4 actively used filaments, unknown material, support, and TPU
     root_xml = (
         f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{NS_CORE}">'
-        f"<resources>{_box_obj(1)}</resources>"
-        '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build></model>'
+        f"<resources>{''.join(_box_obj(i) for i in range(1, 6))}</resources>"
+        "<build>"
+        + "".join(f'<item objectid="{i}" transform="1 0 0 0 1 0 0 0 1 {30 + (i - 1) * 35} 128 0"/>' for i in range(1, 6))
+        + "</build></model>"
+    )
+    ms_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><config>'
+        + "".join(f'<object id="{i}"><metadata key="extruder" value="{i}"/></object>' for i in range(1, 6))
+        + "</config>"
     )
     proj_cfg = {
         "printer_model": "Bambu Lab X1 Carbon",
@@ -118,6 +125,7 @@ def test_all_ten_warning_codes_and_legacy_compatibility(tmp_path: Path) -> None:
         tmp_path / "kitchen_sink.3mf",
         {
             "3D/3dmodel.model": root_xml,
+            "Metadata/model_settings.config": ms_xml,
             "Metadata/project_settings.config": json.dumps(proj_cfg),
         },
     )
@@ -455,3 +463,92 @@ def test_e2e_printhopper_upload_poll_download_delete_flow(
     r_del = client.delete(f"/api/jobs/{job_id}", headers=hdrs)
     assert r_del.status_code == 200
     assert not batch_dir.exists()
+
+
+def test_issue_1_unused_filaments_do_not_trigger_canvas_overflow(tmp_path: Path) -> None:
+    # Scenario A: 5 listed filaments, only slot #1 used -> NO CANVAS overflow or remap warning, prime tower disabled
+    one_obj_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{NS_CORE}">'
+        f"<resources>{_box_obj(1)}</resources>"
+        '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build></model>'
+    )
+    five_pla_cfg = {
+        "printer_model": "Bambu Lab X1 Carbon",
+        "nozzle_diameter": ["0.4"],
+        "layer_height": "0.20",
+        "enable_support": "0",
+        "support_interface_filament": "5",  # ignored because supports are disabled
+        "filament_type": ["PLA"] * 5,
+        "filament_settings_id": ["Bambu PLA Basic @BBL X1C"] * 5,
+        "filament_colour": ["#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FFFFFF"],
+    }
+    src_a = _make_3mf(
+        tmp_path / "five_listed_one_used.3mf",
+        {"3D/3dmodel.model": one_obj_xml, "Metadata/project_settings.config": json.dumps(five_pla_cfg)},
+    )
+    out_a = tmp_path / "five_listed_one_used - CC2.3mf"
+    rep_a = convert_single_3mf(src_a, out_path=out_a, force=True).to_dict()
+    assert rep_a["status"] == "converted"
+    assert len(rep_a["target"]["filaments"]) == 5
+    assert [f["used"] for f in rep_a["target"]["filaments"]] == [True, False, False, False, False]
+    assert "FILAMENT_COUNT_EXCEEDS_CANVAS" not in rep_a["warning_codes"]
+    assert "FILAMENT_SLOT_REMAP_RECOMMENDED" not in rep_a["warning_codes"]
+    with zipfile.ZipFile(out_a, "r") as zf:
+        out_proj = json.loads(zf.read("Metadata/project_settings.config"))
+        assert out_proj["enable_prime_tower"] == "0"
+        assert len(out_proj["filament_colour"]) == 5
+
+    # Scenario B: 5 listed filaments, slots #1 and #5 used (via active support_interface_filament=5) -> info remap note
+    sup_cfg = dict(five_pla_cfg, enable_support="1", support_interface_filament="5")
+    src_b = _make_3mf(
+        tmp_path / "two_used_high_slot.3mf",
+        {"3D/3dmodel.model": one_obj_xml, "Metadata/project_settings.config": json.dumps(sup_cfg)},
+    )
+    rep_b = convert_single_3mf(src_b, out_path=tmp_path / "two_used_high_slot - CC2.3mf", force=True).to_dict()
+    assert "FILAMENT_COUNT_EXCEEDS_CANVAS" not in rep_b["warning_codes"]
+    assert "FILAMENT_SLOT_REMAP_RECOMMENDED" in rep_b["warning_codes"]
+    remap_w = next(w for w in rep_b["warning_details"] if w["code"] == "FILAMENT_SLOT_REMAP_RECOMMENDED")
+    assert remap_w["severity"] == "info"
+    assert remap_w["context"]["high_slots"] == [5]
+    assert remap_w["context"]["used_slots"] == [1, 5]
+
+    # Scenario C: 6 listed filaments, 5 used (#1,#2,#3,#4,#6) and #5 unused -> hold warning lists ONLY #6
+    five_objs_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{NS_CORE}">'
+        f"<resources>{''.join(_box_obj(i) for i in range(1, 6))}</resources>"
+        "<build>"
+        + "".join(f'<item objectid="{i}" transform="1 0 0 0 1 0 0 0 1 {30 + (i - 1) * 35} 128 0"/>' for i in range(1, 6))
+        + "</build></model>"
+    )
+    five_objs_ms = (
+        '<?xml version="1.0" encoding="UTF-8"?><config>'
+        '<object id="1"><metadata key="extruder" value="1"/></object>'
+        '<object id="2"><metadata key="extruder" value="2"/></object>'
+        '<object id="3"><metadata key="extruder" value="3"/></object>'
+        '<object id="4"><metadata key="extruder" value="4"/></object>'
+        '<object id="5"><metadata key="extruder" value="6"/></object>'
+        "</config>"
+    )
+    six_cfg = dict(
+        five_pla_cfg,
+        filament_type=["PLA"] * 6,
+        filament_settings_id=["Bambu PLA Basic @BBL X1C"] * 6,
+        filament_colour=["#111111", "#222222", "#333333", "#444444", "#555555", "#666666"],
+    )
+    src_c = _make_3mf(
+        tmp_path / "six_listed_five_used.3mf",
+        {
+            "3D/3dmodel.model": five_objs_xml,
+            "Metadata/model_settings.config": five_objs_ms,
+            "Metadata/project_settings.config": json.dumps(six_cfg),
+        },
+    )
+    rep_c = convert_single_3mf(src_c, out_path=tmp_path / "six_listed_five_used - CC2.3mf", force=True).to_dict()
+    assert "FILAMENT_COUNT_EXCEEDS_CANVAS" in rep_c["warning_codes"]
+    hold_w = next(w for w in rep_c["warning_details"] if w["code"] == "FILAMENT_COUNT_EXCEEDS_CANVAS")
+    assert hold_w["severity"] == "hold"
+    assert hold_w["context"]["filament_count"] == 5
+    assert hold_w["context"]["listed_filament_count"] == 6
+    assert hold_w["context"]["extra_slots"] == [6]
+    assert "#6 (#666666)" in hold_w["message"]
+    assert "#5" not in hold_w["message"]
