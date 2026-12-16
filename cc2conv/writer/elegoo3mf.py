@@ -11,7 +11,7 @@ from typing import Any
 from lxml import etree
 from PIL import Image, ImageDraw
 
-from cc2conv.mapping.filament import map_filament_slot
+from cc2conv.mapping.filament import map_filament_slot, map_filament_slot_detailed
 from cc2conv.mapping.plate import map_bed_type
 from cc2conv.mapping.process import apply_hybrid_process_mapping, normalize_intent_value
 from cc2conv.model.project import FilamentSlot, MeshPart, PlateInfo, ProjectIR, SceneObject
@@ -230,8 +230,8 @@ def build_project_settings(ir: ProjectIR) -> dict[str, Any]:
     for idx, slot in enumerate(ir.filaments):
         slot.index = idx + 1
         orig_material = slot.material
-        f_warns = map_filament_slot(slot)
-        ir.report.warnings.extend(f_warns)
+        for f_warn in map_filament_slot_detailed(slot):
+            ir.report.add_warning(f_warn.code, f_warn.message, context=f_warn.context, severity=f_warn.severity)
         f_preset = get_filament_preset(slot.target_preset)
         filament_cfgs.append(f_preset)
         ir.report.filaments.append(

@@ -117,8 +117,14 @@ def arrange_and_check_plates(ir: ProjectIR) -> None:
         dy = wbox[4] - wbox[1]
         dz = wbox[5] - wbox[2]
         if dx > bed_w or dy > bed_d or dz > bed_h:
-            ir.report.warnings.append(
-                f"Object '{obj.name}' dimensions ({dx:.1f} × {dy:.1f} × {dz:.1f} mm) exceed CC2 build volume ({bed_w:.0f} × {bed_d:.0f} × {bed_h:.0f} mm). Left unscaled per policy."
+            ir.report.add_warning(
+                "OBJECT_EXCEEDS_BUILD_VOLUME",
+                f"Object '{obj.name}' dimensions ({dx:.1f} × {dy:.1f} × {dz:.1f} mm) exceed CC2 build volume ({bed_w:.0f} × {bed_d:.0f} × {bed_h:.0f} mm). Left unscaled per policy.",
+                context={
+                    "object_name": obj.name,
+                    "dimensions_mm": [round(dx, 1), round(dy, 1), round(dz, 1)],
+                    "build_volume_mm": [bed_w, bed_d, bed_h],
+                },
             )
 
     if not ir.plates:
@@ -148,8 +154,10 @@ def arrange_and_check_plates(ir: ProjectIR) -> None:
             for j in range(i + 1, len(p_objs))
         )
         if has_overlap:
-            ir.report.warnings.append(
-                f"Detected overlapping objects on Plate {plate.plate_id}; shelf-packing to avoid collisions."
+            ir.report.add_warning(
+                "OBJECTS_REPACKED",
+                f"Detected overlapping objects on Plate {plate.plate_id}; shelf-packing to avoid collisions.",
+                context={"plate_id": plate.plate_id, "reason": "overlap"},
             )
 
         if in_bounds and not has_overlap:
@@ -176,6 +184,8 @@ def arrange_and_check_plates(ir: ProjectIR) -> None:
             continue
 
         # Otherwise, pack objects into 256x256 plates using 2D shelf bin-packing
+        source_plate_id = plate.plate_id
+        chunks_for_plate = 0
         remaining = list(p_objs)
         first_chunk = True
         while remaining:
@@ -241,8 +251,16 @@ def arrange_and_check_plates(ir: ProjectIR) -> None:
             )
             new_plates.append(p_info)
             next_plate_id += 1
+            chunks_for_plate += 1
             first_chunk = False
             remaining = overflow
+
+        if not has_overlap and chunks_for_plate == 1:
+            ir.report.add_warning(
+                "OBJECTS_REPACKED",
+                f"Objects on Plate {source_plate_id} extended outside 256×256 mm bed; shelf-packed onto plate.",
+                context={"plate_id": source_plate_id, "reason": "out_of_bounds"},
+            )
 
     if not new_plates and ir.objects:
         new_plates = [
@@ -254,8 +272,10 @@ def arrange_and_check_plates(ir: ProjectIR) -> None:
         ]
 
     if len(new_plates) > ir.report.source_plates:
-        ir.report.warnings.append(
-            f"Source layout overflowed 256×256 mm bed; re-packed objects across {len(new_plates)} plates (was {ir.report.source_plates})."
+        ir.report.add_warning(
+            "PLATES_OVERFLOW_REPACKED",
+            f"Source layout overflowed 256×256 mm bed; re-packed objects across {len(new_plates)} plates (was {ir.report.source_plates}).",
+            context={"source_plates": ir.report.source_plates, "target_plates": len(new_plates)},
         )
     ir.plates = new_plates
     ir.report.target_plates = len(new_plates)

@@ -68,8 +68,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     f"   Mapped: {r.source_app} ({r.source_printer}) -> {r.target_process} | Plate: {r.target_bed_type} | Filaments: {len(r.filaments)}"
                 )
-                for w in r.warnings:
-                    print(f"   WARN:   {w}")
+                if r.warning_details:
+                    for wd in r.warning_details:
+                        print(f"   WARN [{wd.severity.upper()}:{wd.code}]: {wd.message}")
+                else:
+                    for w in r.warnings:
+                        print(f"   WARN:   {w}")
                 for c in r.clamped_settings:
                     print(f"   CLAMP:  {c.key}: {c.source_value} -> {c.target_value} ({c.reason})")
 

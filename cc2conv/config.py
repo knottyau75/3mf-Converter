@@ -221,6 +221,9 @@ class Settings:
     ollama_text_model: str = field(default_factory=lambda: os.environ.get("OLLAMA_TEXT_MODEL", "qwen2.5-coder:14b"))
     ollama_vision_model: str = field(default_factory=lambda: os.environ.get("OLLAMA_VISION_MODEL", "qwen2.5vl:7b"))
     workers: int = field(default_factory=lambda: max(1, min(32, int(os.environ.get("WORKERS", "4")))))
+    upload_retention_hours: int = field(
+        default_factory=lambda: max(0, min(8760, int(os.environ.get("UPLOAD_RETENTION_HOURS", "72"))))
+    )
     ai_vision_enabled: bool = field(
         default_factory=lambda: os.environ.get("AI_VISION_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
     )
@@ -302,6 +305,7 @@ class Settings:
             "ollama_text_model": self.ollama_text_model,
             "ollama_vision_model": self.ollama_vision_model,
             "workers": self.workers,
+            "upload_retention_hours": self.upload_retention_hours,
             "ai_vision_enabled": self.ai_vision_enabled,
         }
 
@@ -373,6 +377,16 @@ class Settings:
             if not (1 <= w <= 32):
                 raise ValueError("workers must be between 1 and 32")
             validated["workers"] = w
+        if "upload_retention_hours" in updates and updates["upload_retention_hours"] is not None:
+            try:
+                rh = int(updates["upload_retention_hours"])
+            except Exception as exc:
+                raise ValueError(
+                    f"Invalid upload_retention_hours value: {updates['upload_retention_hours']!r}"
+                ) from exc
+            if not (0 <= rh <= 8760):
+                raise ValueError("upload_retention_hours must be between 0 and 8760")
+            validated["upload_retention_hours"] = rh
         return validated
 
     def apply_updates(self, updates: dict[str, Any]) -> bool:
@@ -435,6 +449,10 @@ class Settings:
             w = int(updates["workers"])
             if 1 <= w <= 32:
                 self.workers = w
+        if "upload_retention_hours" in updates:
+            rh = int(updates["upload_retention_hours"])
+            if 0 <= rh <= 8760:
+                self.upload_retention_hours = rh
         return mf_creds_cleared
 
     def load_runtime_config(self) -> None:
@@ -524,6 +542,7 @@ class Settings:
             "allowed_roots": sep.join(str(r) for r in self.allowed_roots),
             "uploads_converted_dir": str(self.uploads_converted_dir),
             "workers": self.workers,
+            "upload_retention_hours": self.upload_retention_hours,
             "auth_enabled": bool(self.effective_admin_token()),
         }
 

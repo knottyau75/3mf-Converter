@@ -2,6 +2,7 @@
 
 import re
 from cc2conv.model.project import FilamentSlot
+from cc2conv.model.warnings import WarningItem, default_severity_for_code
 from cc2conv.profiles.loader import get_filament_preset, get_source_filament_lookup
 
 # Available Elegoo @ECC2 system filaments in ElegooSlicer 1.5.x
@@ -67,9 +68,13 @@ def _has_token(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Z0-9]){re.escape(token)}(?![A-Z0-9])", text))
 
 
-def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> tuple[str, str | None, list[str]]:
-    """Return (base_material, subtype, warnings)."""
-    warnings: list[str] = []
+def parse_material_and_subtype_detailed(
+    raw_type: str,
+    raw_profile: str,
+    raw_id: str,
+) -> tuple[str, str | None, list[WarningItem]]:
+    """Return (base_material, subtype, structured_warnings)."""
+    warnings: list[WarningItem] = []
     lookup = get_source_filament_lookup()
     if raw_id and raw_id in lookup:
         info = lookup[raw_id]
@@ -90,8 +95,17 @@ def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> 
         or "SUPPORT" in combined
     ):
         base = "PLA"
+        src_mat = raw_profile or raw_type or raw_id or "Support"
         warnings.append(
-            f"Soluble/dedicated support filament ({raw_profile or raw_type}) mapped to Elegoo PLA @ECC2; verify support interface settings."
+            WarningItem(
+                code="SUPPORT_MATERIAL_MAPPED_TO_PLA",
+                severity=default_severity_for_code("SUPPORT_MATERIAL_MAPPED_TO_PLA"),
+                message=(
+                    f"Soluble/dedicated support filament ({raw_profile or raw_type}) mapped to "
+                    "Elegoo PLA @ECC2; verify support interface settings."
+                ),
+                context={"source_material": src_mat, "target_preset": "Elegoo PLA @ECC2"},
+            )
         )
         return base, None, warnings
     elif _has_token(combined, "PA612"):
@@ -146,7 +160,15 @@ def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> 
     if not matched:
         raw_label = raw_type.strip() or raw_profile.strip() or raw_id.strip() or "Unknown"
         warnings.append(
-            f"Unsupported/unknown material '{raw_label}' mapped to Elegoo PLA Basic @ECC2; verify temperatures and flow."
+            WarningItem(
+                code="UNKNOWN_MATERIAL_MAPPED_TO_PLA",
+                severity=default_severity_for_code("UNKNOWN_MATERIAL_MAPPED_TO_PLA"),
+                message=(
+                    f"Unsupported/unknown material '{raw_label}' mapped to "
+                    "Elegoo PLA Basic @ECC2; verify temperatures and flow."
+                ),
+                context={"source_material": raw_label, "target_preset": "Elegoo PLA Basic @ECC2"},
+            )
         )
 
     # Determine subtype
@@ -212,22 +234,45 @@ def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> 
             sub = "72D"
         elif "RAPID" in combined or "HIGH SPEED" in combined:
             sub = "Rapid"
+        src_tpu = raw_profile or raw_type or raw_id or "TPU"
         if _has_token(combined, "85A") or _has_token(combined, "90A"):
             warnings.append(
-                f"Soft TPU ({raw_profile or raw_type}) mapped to Elegoo TPU 95A @ECC2; feed directly bypassing CANVAS."
+                WarningItem(
+                    code="TPU_BYPASS_CANVAS",
+                    severity=default_severity_for_code("TPU_BYPASS_CANVAS"),
+                    message=(
+                        f"Soft TPU ({raw_profile or raw_type}) mapped to Elegoo TPU 95A @ECC2; "
+                        "feed directly bypassing CANVAS."
+                    ),
+                    context={"subtype": "soft", "source_material": src_tpu},
+                )
             )
         else:
             warnings.append(
-                f"TPU filament ({raw_profile or raw_type}) requires direct spool feeding unless using rigid TPU 72D; verify CANVAS compatibility."
+                WarningItem(
+                    code="TPU_BYPASS_CANVAS",
+                    severity=default_severity_for_code("TPU_BYPASS_CANVAS"),
+                    message=(
+                        f"TPU filament ({raw_profile or raw_type}) requires direct spool feeding "
+                        "unless using rigid TPU 72D; verify CANVAS compatibility."
+                    ),
+                    context={"subtype": sub or "95A", "source_material": src_tpu},
+                )
             )
 
     return base, sub, warnings
 
 
-def map_filament_slot(slot: FilamentSlot) -> list[str]:
-    """Populates `slot.material`, `slot.subtype`, `slot.target_preset`, `slot.target_id`, and normalizes `slot.colour`."""
+def parse_material_and_subtype(raw_type: str, raw_profile: str, raw_id: str) -> tuple[str, str | None, list[str]]:
+    """Return (base_material, subtype, warnings) as plain strings for backward compatibility."""
+    base, sub, items = parse_material_and_subtype_detailed(raw_type, raw_profile, raw_id)
+    return base, sub, [w.message for w in items]
+
+
+def map_filament_slot_detailed(slot: FilamentSlot) -> list[WarningItem]:
+    """Populates `slot.material`, `slot.subtype`, `slot.target_preset`, `slot.target_id`, normalizes `slot.colour`, and returns structured warnings."""
     slot.colour = normalize_hex_colour(slot.colour)
-    base, sub, warnings = parse_material_and_subtype(slot.material, slot.source_profile, slot.source_id)
+    base, sub, warning_items = parse_material_and_subtype_detailed(slot.material, slot.source_profile, slot.source_id)
     slot.material = base
     slot.subtype = sub
 
@@ -238,4 +283,12 @@ def map_filament_slot(slot: FilamentSlot) -> list[str]:
     if isinstance(fid, list):
         fid = fid[0]
     slot.target_id = str(fid)
-    return warnings
+    for item in warning_items:
+        item.context["slot"] = slot.index
+        item.context.setdefault("target_preset", preset_name)
+    return warning_items
+
+
+def map_filament_slot(slot: FilamentSlot) -> list[str]:
+    """Populates `slot.material`, `slot.subtype`, `slot.target_preset`, `slot.target_id`, and normalizes `slot.colour`."""
+    return [w.message for w in map_filament_slot_detailed(slot)]

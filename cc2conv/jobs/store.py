@@ -16,6 +16,8 @@ from cc2conv.ingest.discover import ARCHIVE_EXTS, MESH_EXTS, convert_single_3mf,
 
 # Minimum spacing between intermediate progress writes for a running job (the UI polls every 1.5 s)
 _PROGRESS_PERSIST_INTERVAL = 1.0
+# Minimum spacing between opportunistic staged-upload TTL pruning sweeps
+_PRUNE_INTERVAL_SEC = 900.0
 
 
 def _is_under_uploads_dir(p: Path) -> bool:
@@ -60,6 +62,7 @@ class JobStore:
         self.db_path = db_path or (settings.data_dir / "cc2_jobs.sqlite3")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._last_prune_mono: float = 0.0
         self._max_workers = max(1, settings.workers)
         self._executor = ThreadPoolExecutor(max_workers=self._max_workers)
         self._init_db()
@@ -248,6 +251,123 @@ class JobStore:
         for bdir in cleanup_dirs:
             _cleanup_batch_dir(bdir)
         return {"cleared": removed}
+
+    def prune_expired_uploads(
+        self,
+        max_age_hours: int | None = None,
+        force_run: bool = False,
+    ) -> dict[str, int]:
+        """Prune expired non-running staged `upload` jobs and orphan `batch_*` directories.
+
+        Never touches `running` jobs, `server` jobs, `/data/models`, or `/libraries`.
+        Setting `UPLOAD_RETENTION_HOURS=0` disables automatic pruning.
+        """
+        eff_hours = settings.upload_retention_hours if max_age_hours is None else int(max_age_hours)
+        if eff_hours <= 0:
+            return {"jobs_pruned": 0, "batches_pruned": 0}
+
+        now_mono = time.monotonic()
+        with self._lock:
+            if not force_run and self._last_prune_mono > 0 and (now_mono - self._last_prune_mono) < _PRUNE_INTERVAL_SEC:
+                return {"jobs_pruned": 0, "batches_pruned": 0}
+            self._last_prune_mono = now_mono
+
+        cutoff = time.time() - (eff_hours * 3600.0)
+        protected_batches: set[Path] = set()
+        candidate_batches: set[Path] = set()
+        expired_ids: list[str] = []
+
+        def _collect_row_batches(row_obj: sqlite3.Row, bucket: set[Path]) -> None:
+            sp_raw = (row_obj["source_path"] or "").split("::")[0]
+            if sp_raw:
+                bdir = _find_batch_dir(Path(sp_raw))
+                if bdir:
+                    bucket.add(bdir)
+            for rep in json.loads(row_obj["reports_json"] or "[]"):
+                for k in ("source_file", "output_file"):
+                    val = (rep.get(k) or "").split("::")[0]
+                    if val:
+                        bdir = _find_batch_dir(Path(val))
+                        if bdir:
+                            bucket.add(bdir)
+
+        with self._lock, self._connect() as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT job_id, source_type, source_path, status, created_at, finished_at, reports_json FROM jobs"
+            ).fetchall()
+            for row in rows:
+                is_upload = row["source_type"] == "upload"
+                is_running = row["status"] == "running"
+                fin = float(row["finished_at"] or 0.0)
+                cre = float(row["created_at"] or 0.0)
+                age_ts = fin if fin > 0.0 else cre
+
+                if is_upload and not is_running and age_ts < cutoff:
+                    expired_ids.append(row["job_id"])
+                    _collect_row_batches(row, candidate_batches)
+                else:
+                    _collect_row_batches(row, protected_batches)
+
+            for jid in expired_ids:
+                conn.execute("DELETE FROM jobs WHERE job_id = ?", (jid,))
+            if expired_ids:
+                conn.commit()
+
+        protected_resolved: set[Path] = set()
+        for pb in protected_batches:
+            try:
+                protected_resolved.add(pb.resolve())
+            except Exception:
+                protected_resolved.add(pb)
+
+        batches_pruned = 0
+        cleaned_resolved: set[Path] = set()
+        for bdir in candidate_batches:
+            try:
+                bres = bdir.resolve()
+            except Exception:
+                bres = bdir
+            if bres in protected_resolved or bres in cleaned_resolved:
+                continue
+            if bdir.exists():
+                _cleanup_batch_dir(bdir)
+                cleaned_resolved.add(bres)
+                batches_pruned += 1
+
+        # Also sweep orphan batch_* folders under uploads_converted_dir older than cutoff
+        uploads_root = settings.uploads_converted_dir
+        if uploads_root and uploads_root.exists():
+            orphan_candidates: list[Path] = []
+            try:
+                orphan_candidates.extend(uploads_root.glob("batch_*"))
+                orphan_candidates.extend(uploads_root.glob("*/batch_*"))
+            except Exception:
+                orphan_candidates = []
+            for ob in orphan_candidates:
+                if not ob.is_dir() or not _is_under_uploads_dir(ob):
+                    continue
+                try:
+                    ores = ob.resolve()
+                except Exception:
+                    ores = ob
+                if ores in protected_resolved or ores in cleaned_resolved:
+                    continue
+                try:
+                    mtimes = [ob.stat().st_mtime]
+                    for child in ob.rglob("*"):
+                        try:
+                            mtimes.append(child.stat().st_mtime)
+                        except OSError:
+                            continue
+                    if max(mtimes) < cutoff:
+                        _cleanup_batch_dir(ob)
+                        cleaned_resolved.add(ores)
+                        batches_pruned += 1
+                except OSError:
+                    continue
+
+        return {"jobs_pruned": len(expired_ids), "batches_pruned": batches_pruned}
 
     def remove_uploaded_files(self, file_paths: list[str]) -> dict[str, Any]:
         """
@@ -440,6 +560,8 @@ class JobStore:
                                 "status": "failed",
                                 "error": str(exc),
                                 "warnings": [],
+                                "warning_codes": [],
+                                "warning_details": [],
                                 "clamped": [],
                                 "carried": {},
                                 "dropped": [],
@@ -467,6 +589,8 @@ class JobStore:
                         "status": "failed",
                         "error": str(exc),
                         "warnings": [],
+                        "warning_codes": [],
+                        "warning_details": [],
                         "clamped": [],
                         "carried": {},
                         "dropped": [],
@@ -496,6 +620,8 @@ class JobStore:
                         "status": "failed",
                         "error": f"Failed to schedule job: {exc}",
                         "warnings": [],
+                        "warning_codes": [],
+                        "warning_details": [],
                         "clamped": [],
                         "carried": {},
                         "dropped": [],

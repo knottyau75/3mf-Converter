@@ -937,6 +937,10 @@
             <label>Worker Threads</label>
             <input type="number" id="cfg-workers" min="1" max="32" value="4" style="background:#10151e; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%;" />
           </div>
+          <div class="form-group">
+            <label>Upload Retention (hours, 0 = keep until deleted)</label>
+            <input type="number" id="cfg-upload-retention" min="0" max="8760" value="72" style="background:#10151e; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%;" />
+          </div>
         </div>
       </div>
 
@@ -1208,6 +1212,7 @@
           document.getElementById('cfg-allowed-roots').value = c.allowed_roots || '';
           document.getElementById('cfg-uploads-dir').value = c.uploads_converted_dir || '';
           document.getElementById('cfg-workers').value = c.workers || 4;
+          document.getElementById('cfg-upload-retention').value = (c.upload_retention_hours !== undefined && c.upload_retention_hours !== null) ? c.upload_retention_hours : 72;
         }
       } catch (e) {}
     }
@@ -1243,6 +1248,7 @@
         allowed_roots: document.getElementById('cfg-allowed-roots').value.trim(),
         uploads_converted_dir: document.getElementById('cfg-uploads-dir').value.trim(),
         workers: parseInt(document.getElementById('cfg-workers').value || '4', 10),
+        upload_retention_hours: parseInt(document.getElementById('cfg-upload-retention').value || '0', 10),
       };
       const res = await fetch('/api/config', {
         method: 'POST',
@@ -1628,6 +1634,7 @@
       const carriedEntries = Object.entries(r.carried || {});
       const clampedList = r.clamped || [];
       const warningsList = r.warnings || [];
+      const warningDetails = (r.warning_details || []).filter(w => w && w.code !== 'SETTINGS_CLAMPED');
       const droppedList = r.dropped || [];
 
       let html = `
@@ -1647,10 +1654,19 @@
         </div>
       `;
 
-      if (warningsList.length > 0) {
+      if (warningDetails.length > 0 || warningsList.length > 0) {
+        const itemsHtml = warningDetails.length > 0
+          ? warningDetails.map(w => {
+              const isHold = w.severity === 'hold';
+              const sevStyle = isHold
+                ? 'background:rgba(231,76,60,0.22); color:#ff8a80; border:1px solid rgba(231,76,60,0.5);'
+                : 'background:rgba(52,152,219,0.2); color:#7ec8ff; border:1px solid rgba(52,152,219,0.45);';
+              return `<li style="margin-bottom:4px;"><span style="display:inline-block; font-size:10px; font-weight:700; text-transform:uppercase; padding:1px 6px; border-radius:4px; margin-right:6px; ${sevStyle}">${escapeHtml(w.severity || 'warn')}</span><code style="margin-right:6px; font-size:11px;">${escapeHtml(w.code || '')}</code>${escapeHtml(w.message || '')}</li>`;
+            }).join('')
+          : warningsList.map(w => `<li>${escapeHtml(w)}</li>`).join('');
         html += `<div style="background:rgba(241,196,15,0.12); border:1px solid #f1c40f; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:13px;">
           <strong>⚠️ Safety & CANVAS Warnings</strong>
-          <ul style="margin:6px 0 0 18px; padding:0;">${warningsList.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
+          <ul style="margin:6px 0 0 18px; padding:0;">${itemsHtml}</ul>
         </div>`;
       }
 

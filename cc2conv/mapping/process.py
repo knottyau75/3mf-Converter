@@ -182,8 +182,14 @@ def choose_cc2_process_preset(ir: ProjectIR) -> tuple[str, float]:
     if abs(src_nozzle - 0.4) > 0.05:
         scaled_lh = round(raw_lh * (0.4 / src_nozzle), 2)
         scaled_lh = max(0.08, min(0.28, scaled_lh))
-        ir.report.warnings.append(
-            f"Source nozzle was {src_nozzle:.2f} mm (layer height {raw_lh:.2f} mm); rescaled target layer height to {scaled_lh:.2f} mm for CC2 0.4 mm nozzle."
+        ir.report.add_warning(
+            "NOZZLE_LAYER_HEIGHT_RESCALED",
+            f"Source nozzle was {src_nozzle:.2f} mm (layer height {raw_lh:.2f} mm); rescaled target layer height to {scaled_lh:.2f} mm for CC2 0.4 mm nozzle.",
+            context={
+                "source_nozzle_mm": round(src_nozzle, 2),
+                "source_layer_height_mm": round(raw_lh, 2),
+                "target_layer_height_mm": round(scaled_lh, 2),
+            },
         )
     else:
         scaled_lh = raw_lh

@@ -76,8 +76,14 @@ def validate_and_clamp(
     num_fils = len(ir.filaments)
     if num_fils > lim.canvas_slots:
         extra_slots = ", ".join(f"#{f.index} ({f.colour})" for f in ir.filaments[lim.canvas_slots :])
-        ir.report.warnings.append(
-            f"Project uses {num_fils} filaments (> {lim.canvas_slots} CANVAS slots). Kept all {num_fils} colours; manual filament swaps required for slots: {extra_slots}."
+        ir.report.add_warning(
+            "FILAMENT_COUNT_EXCEEDS_CANVAS",
+            f"Project uses {num_fils} filaments (> {lim.canvas_slots} CANVAS slots). Kept all {num_fils} colours; manual filament swaps required for slots: {extra_slots}.",
+            context={
+                "filament_count": num_fils,
+                "canvas_slots": lim.canvas_slots,
+                "extra_slots": [f.index for f in ir.filaments[lim.canvas_slots :]],
+            },
         )
 
     # 2. Clamp layer height & initial layer height
@@ -113,7 +119,11 @@ def validate_and_clamp(
                 pct = float(raw_w[:-1])
             except (TypeError, ValueError):
                 # A malformed percentage must not fail the whole conversion; leave this line width untouched
-                ir.report.warnings.append(f"Ignoring malformed percent line width for {wk}: {raw_w!r}")
+                ir.report.add_warning(
+                    "MALFORMED_SETTING_IGNORED",
+                    f"Ignoring malformed percent line width for {wk}: {raw_w!r}",
+                    context={"key": wk, "raw_value": raw_w},
+                )
                 continue
             w_mm = round(0.4 * pct / 100.0, 3)
         else:

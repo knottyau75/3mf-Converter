@@ -30,6 +30,7 @@ from cc2conv.config import settings, url_origin
 from cc2conv.ingest.discover import ARCHIVE_EXTS, PROCESSABLE_EXTS, discover_targets
 from cc2conv.jobs.store import job_store
 from cc2conv.manyfold.client import ManyfoldClient, ManyfoldPartialUploadError
+from cc2conv.model.warnings import WARNING_CATALOG, WARNING_CODES_VERSION, WARNING_SEVERITIES
 from cc2conv.metadata.ai import (
     _invalidate_ai_status_cache,
     check_ai_server_status,
@@ -58,6 +59,10 @@ async def _lifespan(_app: FastAPI):
             "CC2_ADMIN_TOKEN is not set; all /api/* endpoints are unauthenticated. "
             "Set CC2_ADMIN_TOKEN or place this service behind an authenticated reverse proxy."
         )
+    try:
+        await run_in_threadpool(job_store.prune_expired_uploads, None, True)
+    except Exception:
+        logger.debug("Startup upload pruning skipped", exc_info=True)
     yield
 
 
@@ -244,6 +249,7 @@ class AppConfigRequest(BaseModel):
     allowed_roots: str | None = None
     uploads_converted_dir: str | None = None
     workers: int | None = None
+    upload_retention_hours: int | None = None
 
 
 @app.post("/api/auth/session")
@@ -267,7 +273,30 @@ async def api_auth_session(req: AdminSessionRequest, request: Request) -> JSONRe
 
 @app.get("/healthz")
 async def healthz() -> dict[str, Any]:
-    return {"status": "ok", "service": "cc2-converter", "version": "1.0.0"}
+    return {
+        "status": "ok",
+        "service": "cc2-converter",
+        "version": "1.0.0",
+        "auth_required": bool(settings.effective_admin_token()),
+        "warning_codes_version": WARNING_CODES_VERSION,
+        "capabilities": [
+            "warning_codes",
+            "warning_codes_catalog",
+            "download_include_skipped",
+            "report_direct_download",
+            "upload_retention_ttl",
+        ],
+    }
+
+
+@app.get("/api/warning-codes")
+def api_warning_codes() -> dict[str, Any]:
+    """Return the canonical catalog of machine-readable conversion warning codes and severities."""
+    return {
+        "version": WARNING_CODES_VERSION,
+        "severities": WARNING_SEVERITIES,
+        "codes": WARNING_CATALOG,
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -513,6 +542,7 @@ def api_convert_upload(
             targets=saved_targets,
             force=force,
         )
+        job_store.prune_expired_uploads()
         return {"job_id": job_id, "batch_dir": str(base_dir), "total_items": len(saved_targets)}
     finally:
         with _UPLOAD_ACTIVE_LOCK:
@@ -521,6 +551,7 @@ def api_convert_upload(
 
 @app.get("/api/jobs")
 def api_list_jobs() -> dict[str, Any]:
+    job_store.prune_expired_uploads()
     return {"jobs": job_store.list_jobs(limit=30)}
 
 
@@ -751,12 +782,13 @@ def _unique_arcname(out_p: Path, common_root: Path | None, used_names: set[str])
         idx += 1
 
 
-def _build_job_zip(job: dict[str, Any], job_id: str) -> Path:
-    """Write a job's converted outputs to a temp ZIP file instead of holding the whole bundle in RAM."""
+def _build_job_zip(job: dict[str, Any], job_id: str, include_skipped: bool = False) -> Path:
+    """Write a job's converted (and optionally skipped) outputs to a temp ZIP file instead of holding the whole bundle in RAM."""
+    allowed_statuses = ("converted", "skipped") if include_skipped else ("converted",)
     converted_paths: list[Path] = []
     seen_files: set[str] = set()
     for rep in job.get("reports", []):
-        if rep.get("status") != "converted":
+        if rep.get("status") not in allowed_statuses:
             continue
         out_str = (rep.get("output_file") or "").split("::")[0]
         if not out_str or out_str in seen_files:
@@ -767,7 +799,12 @@ def _build_job_zip(job: dict[str, Any], job_id: str) -> Path:
             converted_paths.append(out_p)
 
     if not converted_paths:
-        raise HTTPException(status_code=404, detail="No converted outputs available for download")
+        detail = (
+            "No converted or skipped outputs available for download"
+            if include_skipped
+            else "No converted outputs available for download"
+        )
+        raise HTTPException(status_code=404, detail=detail)
 
     common_root: Path | None = None
     if len(converted_paths) > 1:
@@ -792,21 +829,64 @@ def _build_job_zip(job: dict[str, Any], job_id: str) -> Path:
 
 
 @app.get("/api/jobs/{job_id}/download-all")
-def api_download_job_zip(job_id: str):
-    """Bundle all converted outputs of a job into a single downloadable ZIP."""
+def api_download_job_zip(job_id: str, include_skipped: bool = Query(False)):
+    """Bundle converted (and optionally skipped) outputs of a job into a single downloadable ZIP."""
     job = job_store.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.get("status") == "running":
         raise HTTPException(status_code=409, detail="Job is still running; wait for completion before downloading")
 
-    tmp_path = _build_job_zip(job, job_id)
+    tmp_path = _build_job_zip(job, job_id, include_skipped=include_skipped)
     return FileResponse(
         tmp_path,
         media_type="application/zip",
         filename=f"cc2_converted_{job_id}.zip",
         background=BackgroundTask(_unlink_quietly, str(tmp_path)),
     )
+
+
+@app.get("/api/jobs/{job_id}/reports/{report_index}/download")
+def api_download_job_report(job_id: str, report_index: int, extract_member: bool = Query(False)):
+    """Directly download the output file of a specific report entry (`converted` or `skipped`)."""
+    job = job_store.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("status") == "running":
+        raise HTTPException(status_code=409, detail="Job is still running; wait for completion before downloading")
+
+    reports = job.get("reports", [])
+    if report_index < 0 or report_index >= len(reports):
+        raise HTTPException(status_code=404, detail="Report index out of range")
+
+    rep = reports[report_index]
+    if rep.get("status") == "failed":
+        raise HTTPException(status_code=409, detail="Report failed conversion; no output file available")
+
+    raw_out = (rep.get("output_file") or "").strip()
+    if not raw_out:
+        raise HTTPException(status_code=404, detail="No output file recorded for report")
+
+    if extract_member and "::" in raw_out and " -> " not in raw_out:
+        outer_str, member_rel = raw_out.split("::", 1)
+        outer_p = Path(outer_str)
+        if not outer_p.exists() or not outer_p.is_file():
+            raise HTTPException(status_code=404, detail="Output archive not found")
+        if outer_p.suffix.lower() != ".zip":
+            raise HTTPException(status_code=400, detail="Archive member extraction is only supported for .zip outputs")
+        data = _read_zip_member_bytes(outer_p, member_rel)
+        member_name = Path(member_rel).name or "converted.3mf"
+        safe_name = re.sub(r'[\r\n"\\]', "_", member_name)
+        return Response(
+            content=data,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+        )
+
+    out_p = Path(raw_out.split("::")[0])
+    if not out_p.exists() or not out_p.is_file():
+        raise HTTPException(status_code=404, detail="Output file not found")
+    return FileResponse(out_p, filename=out_p.name, media_type="application/octet-stream")
 
 
 @app.get("/api/manyfold/options")

@@ -21,8 +21,14 @@ A self-hosted 3D model processing pipeline built for **Elegoo Centauri Carbon 2 
    - [Tab 2: Conversion Jobs & Reports](#tab-2-conversion-jobs--reports)
    - [Tab 3: Upload to Manyfold & 3D Preview Window](#tab-3-upload-to-manyfold--3d-preview-window)
    - [CLI Usage](#cli-usage)
-6. [Development & Testing](#development--testing)
-7. [License](#license)
+6. [External API & PrintHopper Integration](#external-api--printhopper-integration)
+   - [Authentication](#authentication)
+   - [Step-by-Step API Workflow](#step-by-step-api-workflow)
+   - [cURL & JSON Payload Examples](#curl--json-payload-examples)
+   - [Job Lifecycle Rules](#job-lifecycle-rules)
+   - [Structured Warning Codes (`warning_codes` & `warning_details`)](#structured-warning-codes-warning_codes--warning_details)
+7. [Development & Testing](#development--testing)
+8. [License](#license)
 
 ---
 
@@ -33,6 +39,7 @@ A self-hosted 3D model processing pipeline built for **Elegoo Centauri Carbon 2 
 - **Unified File & Archive Pipeline**: Handles loose `.3mf`, `.stl`, and `.obj` files as well as `.zip`, `.rar` (including RAR5 when `unrar` is available), and `.7z` archives (nested up to depth 3), repackaging `.rar`/`.7z` to `.zip` for Manyfold. Encrypted/password-protected archives are rejected, and archives/3MFs are bounded by default limits of 5,000 members, 4 GiB uncompressed/streamed bytes, and 200x compression ratio (browser uploads default to 512 MiB / 200 files / 4 concurrent uploads).
 - **Interactive 3D Preview Window**: Side-by-side Three.js WebGL viewer (`Reset`, `Wire`, `Spin`, orbit/zoom/pan) for `.stl`, `.obj`, `.3mf`, images, and cleaned `README` text—including browsing inside `.zip` archives (auto-loads models under 50 MB; preview backend enforces a 200 MiB file limit).
 - **Smart Metadata & Manyfold Upload**: Extracts `.3mf` tags, `datapackage.json` (including ZIP-embedded), `README`/PDF/HTML clues (with URL fallback and encoding/ASCII cleanup), enforces Manyfold-approved SPDX licenses on AI suggestions, translates non-English READMEs/low-confidence titles to English via Ollama/OpenWebUI (high-confidence 3MF/datapackage titles and descriptions are preserved as authoritative), supports WAL-safe live Manyfold tag lookup, and uploads via OAuth 2.0 + Tus 1.0.0.
+- **Headless REST API & Structured Warning Codes**: Supports token-authenticated external integrations (such as **PrintHopper**) with `/healthz` capability discovery, `GET /api/warning-codes`, machine-readable `warning_codes` and `warning_details` (`info` vs `hold` severities + structured `context`), direct per-report downloads, `?include_skipped=true` batch archives, and automatic `UPLOAD_RETENTION_HOURS` staged-upload cleanup.
 
 ---
 
@@ -72,7 +79,7 @@ A self-hosted 3D model processing pipeline built for **Elegoo Centauri Carbon 2 
    - `PUID` and `PGID`: `compose.yaml` runs the container as `${PUID:-1000}:${PGID:-1000}`. On Linux, set `PUID` to `$(id -u)` and `PGID` to `$(id -g)` so the container matches the owner of your bind-mounted directories (a root-owned bind mount will cause startup to fail when creating `DATA_DIR/cc2_jobs.sqlite3`).
    - Host directories: `MODELS_HOST_DIR`, `MANYFOLD_LIBRARIES_HOST_DIR`, `MANYFOLD_CONFIG_HOST_DIR`
    - Container URLs: Remember that inside a Docker container, `localhost` refers to **the converter container itself**, not your host machine. Point `MANYFOLD_URL`, `OLLAMA_URL`, and `OPENWEBUI_URL` to your server's LAN IP (e.g. `http://192.168.1.50:3214`), `http://host.docker.internal:3214`, or a Docker Compose service name (adding any custom service name to `CC2_ALLOWED_OUTBOUND_HOSTS`).
-   - `CC2_ADMIN_TOKEN` (recommended if accessible beyond a private LAN).
+   - `CC2_ADMIN_TOKEN` (recommended whenever accessible beyond a private LAN or integrated with external API clients like PrintHopper; generate with `openssl rand -hex 32`).
 
 3. **Create local directories (and set ownership on Linux)** before running `docker compose up`:
    - **Linux / macOS (bash)**:
@@ -155,7 +162,7 @@ Click **Settings** (or the **Manyfold** / **AI Server** status pills) in the top
 
 - **Manyfold Tab**: **Enable Manyfold integration** checkbox (uncheck to disable the Upload to Manyfold page and buttons even when credentials are saved; the page and buttons also auto-disable whenever Internal URL, OAuth Client ID, or Client Secret are not filled out), Internal URL, Public Browser URL (leave blank to use the Internal URL—stays blank when saved so "Open Manyfold" follows Internal URL changes), OAuth Client ID & Secret (masked once saved; automatically cleared if you change the Manyfold URL), Libraries Mount, SQLite DB Path, plus **Test Connection**.
 - **AI Server Tab**: OpenWebUI URL, Direct Ollama URL, OpenWebUI Email/Password Sign-In or API Key (with option to clear stored key), Text Model, Vision Model, and Enable Vision toggle.
-- **Storage & Paths Tab**: `ALLOWED_ROOTS`, `UPLOADS_CONVERTED_DIR`, and `WORKERS` (`1–32`).
+- **Storage & Paths Tab**: `ALLOWED_ROOTS`, `UPLOADS_CONVERTED_DIR`, `WORKERS` (`1–32`), and `UPLOAD_RETENTION_HOURS` (`0–8760`, `0` = keep until deleted).
 
 Click **Save Settings** to validate all fields atomically and persist them to `DATA_DIR/app_config.json` (and OpenWebUI credentials exclusively to `DATA_DIR/ai_config.json`) with `0600` permissions on POSIX. Invalid fields abort the save with no partial updates. Changing `WORKERS` dynamically creates a new background thread pool for subsequent jobs while allowing any currently running jobs to finish safely.
 
@@ -194,6 +201,10 @@ Click **Save Settings** to validate all fields atomically and persist them to `D
 | `OLLAMA_VISION_MODEL` | `qwen2.5vl:7b` | Vision model (used when `AI_VISION_ENABLED=1`) |
 | `AI_VISION_ENABLED` | `0` | Set to `1` to enable vision-model image hints by default |
 | `WORKERS` | `4` | Background conversion worker thread count (`1–32`) |
+| `UPLOAD_RETENTION_HOURS` | `72` | Automatic TTL pruning (in hours) for non-running staged `upload` batches and orphan `batch_*` folders under `UPLOADS_CONVERTED_DIR` (`0` = disable automatic pruning) |
+| `MAX_UPLOAD_BYTES` | `536870912` (`512 MiB`) | Maximum aggregate multipart upload size per `POST /api/convert/upload` request |
+| `MAX_UPLOAD_FILES` | `200` | Maximum number of uploaded files per `POST /api/convert/upload` request |
+| `MAX_CONCURRENT_UPLOADS` | `4` | Maximum concurrent active upload requests before returning HTTP `429` |
 
 > **Warning about `/libraries` in `ALLOWED_ROOTS`**: By default, `ALLOWED_ROOTS` includes `/libraries` and `compose.yaml` mounts `${MANYFOLD_LIBRARIES_HOST_DIR}:/libraries` **read-write** so you can convert existing library models in place if desired. Converting inside `/libraries` writes `<name> - CC2.3mf` directly into your Manyfold library directory. For a safer layout where browsing and conversion only touch your staging area, set `ALLOWED_ROOTS=/data/models` and leave `MANYFOLD_LIBRARIES_MOUNT=/libraries` strictly for tag-scan fallback and existing-model detection.
 
@@ -234,7 +245,7 @@ AI enrichment is **optional**—rule-based extraction always works without it. W
 
 ### Tab 2: Conversion Jobs & Reports
 - Monitor live job progress in **Recent Conversion Batches** (automatically synchronized as jobs complete), click **Refresh**, or click **Clear Completed** to remove completed jobs and temporary browser-uploaded staging files.
-- Click **Inspect Reports** to inspect per-file status, **Details** (carried settings, clamped flow/temperatures, warnings, filament slots), **Download**, or **Download Batch (.zip)**.
+- Click **Inspect Reports** to inspect per-file status, **Details** (carried settings, clamped flow/temperatures, structured warning severity/code badges, filament slots), **Download**, or **Download Batch (.zip)**.
 - Select items and click **Send to Manyfold**.
 
 ### Tab 3: Upload to Manyfold & 3D Preview Window
@@ -264,6 +275,139 @@ python -m cc2conv.cli convert /path/to/models --dry-run --json
 
 ---
 
+## External API & PrintHopper Integration
+
+External services such as **PrintHopper** can drive `cc2conv` purely over HTTP without sharing host folders.
+
+### Authentication
+- By default (`CC2_ADMIN_TOKEN` unset), `/api/*` endpoints are open.
+- When `CC2_ADMIN_TOKEN` is set, send the shared token on every `/api/*` request via either `X-Admin-Token: <token>` or `Authorization: Bearer <token>`.
+- `GET /healthz` remains unauthenticated and reports `"auth_required": true|false`, `"warning_codes_version": 1`, and `"capabilities"`.
+
+### Step-by-Step API Workflow
+
+| Step | Endpoint | Notes |
+|---|---|---|
+| Check health & capabilities | `GET /healthz` | Unauthenticated; returns `status`, `auth_required`, `warning_codes_version`, and `capabilities` |
+| Inspect warning catalog | `GET /api/warning-codes` | Returns canonical warning `codes` and `severities` (`info` vs `hold`) |
+| Upload file(s) or archive | `POST /api/convert/upload` | Multipart `files` (+ optional `relative_paths` JSON array and `force=true`); returns `{job_id, batch_dir, total_items}` |
+| Poll job & read reports | `GET /api/jobs/{job_id}` | Poll until `status` is not `running`; inspect each entry in `reports[]` |
+| Fetch single report output | `GET /api/jobs/{job_id}/reports/{index}/download` | Streams the `converted` or `skipped` file directly (`409` if job is `running` or report `failed`; pass `?extract_member=true` to extract an inner `.3mf` from a converted `.zip`) |
+| Fetch batch ZIP | `GET /api/jobs/{job_id}/download-all` | Bundles `converted` outputs into a `.zip`; pass `?include_skipped=true` to also include pass-through/repackaged `skipped` files (`failed` reports are never included) |
+| Clean up staged batch | `DELETE /api/jobs/{job_id}` | Optional post-filing cleanup; removes the SQLite job row and staged `batch_*` upload directory (otherwise auto-pruned after `UPLOAD_RETENTION_HOURS`, default `72`h) |
+
+### cURL & JSON Payload Examples
+
+```bash
+# 1. Health & capability check (no token required)
+curl -s http://127.0.0.1:8090/healthz
+# -> {"status":"ok","service":"cc2-converter","version":"1.0.0","auth_required":true,"warning_codes_version":1,"capabilities":["warning_codes","warning_codes_catalog","download_include_skipped","report_direct_download","upload_retention_ttl"]}
+
+# 2. Upload a .3mf (or .zip/.rar/.7z/.stl/.obj) for conversion
+curl -s -X POST http://127.0.0.1:8090/api/convert/upload \
+  -H "X-Admin-Token: $CC2_ADMIN_TOKEN" \
+  -F "files=@/path/to/model.3mf" \
+  -F "force=true"
+# -> {"job_id":"a1b2c3d4e5f6","batch_dir":"/data/models/converted/uploads/2026-12-16/batch_...","total_items":1}
+
+# 3. Poll job status & inspect structured warning codes
+curl -s http://127.0.0.1:8090/api/jobs/a1b2c3d4e5f6 \
+  -H "X-Admin-Token: $CC2_ADMIN_TOKEN"
+
+# 4a. Download a single report's output file directly (no wrapper .zip)
+curl -fOJ http://127.0.0.1:8090/api/jobs/a1b2c3d4e5f6/reports/0/download \
+  -H "X-Admin-Token: $CC2_ADMIN_TOKEN"
+
+# 4b. Or download all converted + skipped outputs as a single .zip
+curl -f -o converted_batch.zip \
+  "http://127.0.0.1:8090/api/jobs/a1b2c3d4e5f6/download-all?include_skipped=true" \
+  -H "X-Admin-Token: $CC2_ADMIN_TOKEN"
+
+# 5. Optional immediate cleanup after filing the downloaded output elsewhere
+curl -s -X DELETE http://127.0.0.1:8090/api/jobs/a1b2c3d4e5f6 \
+  -H "X-Admin-Token: $CC2_ADMIN_TOKEN"
+```
+
+Example `reports[0]` excerpt from `GET /api/jobs/{job_id}` (also written inside every converted `.3mf` at `Metadata/cc2_conversion_report.json`):
+
+```json
+{
+  "source_file": "/data/models/converted/uploads/2026-12-16/batch_.../gasket.3mf",
+  "output_file": "/data/models/converted/uploads/2026-12-16/batch_.../gasket - CC2.3mf",
+  "status": "converted",
+  "skip_reason": "",
+  "error": "",
+  "warnings": [
+    "Source nozzle was 0.60 mm (layer height 0.30 mm); rescaled target layer height to 0.20 mm for CC2 0.4 mm nozzle.",
+    "TPU filament (Generic TPU) requires direct spool feeding unless using rigid TPU 72D; verify CANVAS compatibility."
+  ],
+  "warning_codes": [
+    "NOZZLE_LAYER_HEIGHT_RESCALED",
+    "TPU_BYPASS_CANVAS",
+    "SETTINGS_CLAMPED"
+  ],
+  "warning_details": [
+    {
+      "code": "NOZZLE_LAYER_HEIGHT_RESCALED",
+      "severity": "info",
+      "message": "Source nozzle was 0.60 mm (layer height 0.30 mm); rescaled target layer height to 0.20 mm for CC2 0.4 mm nozzle.",
+      "context": {
+        "source_nozzle_mm": 0.6,
+        "source_layer_height_mm": 0.3,
+        "target_layer_height_mm": 0.2
+      }
+    },
+    {
+      "code": "TPU_BYPASS_CANVAS",
+      "severity": "hold",
+      "message": "TPU filament (Generic TPU) requires direct spool feeding unless using rigid TPU 72D; verify CANVAS compatibility.",
+      "context": {
+        "subtype": "95A",
+        "source_material": "Generic TPU",
+        "slot": 1,
+        "target_preset": "Elegoo TPU 95A @ECC2"
+      }
+    },
+    {
+      "code": "SETTINGS_CLAMPED",
+      "severity": "info",
+      "message": "Clamped 3 setting(s) to Elegoo CC2 + CANVAS limits.",
+      "context": {
+        "count": 3,
+        "keys": ["outer_wall_speed", "inner_wall_speed", "sparse_infill_speed"]
+      }
+    }
+  ]
+}
+```
+
+### Job Lifecycle Rules
+1. **Check per-file status**: A finished batch job reaches `status: "completed"` even if individual files failed or were skipped. Always inspect each report's `status` (`"converted"`, `"skipped"`, or `"failed"`).
+2. **Restart interruption**: If the container restarts mid-conversion, in-flight `running` jobs are marked `status: "interrupted"` on startup so clients can offer to re-send the file.
+3. **Fetch before Manyfold filing**: Calling `POST /api/manyfold/upload` removes staged browser/API upload files under `UPLOADS_CONVERTED_DIR`. Fetch outputs before triggering `cc2conv`'s Manyfold uploader; if an external app like PrintHopper files to Manyfold directly, call `DELETE /api/jobs/{job_id}` afterward (or rely on `UPLOAD_RETENTION_HOURS` automatic pruning).
+
+### Structured Warning Codes (`warning_codes` & `warning_details`)
+Every per-file report includes:
+- `warnings`: `string[]` — human-readable plain sentences (preserved for backward compatibility; note `SETTINGS_CLAMPED` is not duplicated into `warnings` so legacy string lists stay clean).
+- `warning_codes`: `string[]` — deduplicated machine-readable codes in emission order.
+- `warning_details`: `[{code, severity, message, context}]` — full structured entries where `severity` is `"info"` (*note & carry on*) or `"hold"` (*hold for human review*).
+
+| Code | Severity | Recommended Client Action | Meaning & `context` Keys |
+|---|---|---|---|
+| `SETTINGS_CLAMPED` | `info` | Note & carry on | Layer heights, line widths, volumetric flow speeds, bed temps, or filament indices clamped to CC2 limits (`count`, `keys`) |
+| `NOZZLE_LAYER_HEIGHT_RESCALED` | `info` | Note & carry on | Source nozzle != `0.4 mm`; layer height rescaled for CC2 `0.4 mm` nozzle (`source_nozzle_mm`, `source_layer_height_mm`, `target_layer_height_mm`) |
+| `OBJECTS_REPACKED` | `info` | Note & carry on | Overlapping or out-of-bounds objects shelf-packed onto the `256×256 mm` plate (`plate_id`, `reason` in `"overlap" \| "out_of_bounds"`) |
+| `PLATES_OVERFLOW_REPACKED` | `info` | Note & carry on | Source plate overflowed `256×256 mm` bed and objects were spread across additional plates (`source_plates`, `target_plates`) |
+| `MALFORMED_SETTING_IGNORED` | `info` | Note & carry on | Non-fatal malformed source setting (e.g., invalid `%` line width) ignored safely (`key`, `raw_value`) |
+| `FILAMENT_COUNT_EXCEEDS_CANVAS` | `hold` | Hold for review | Project uses `> 4` filaments; manual swaps required beyond 4 CANVAS slots (`filament_count`, `canvas_slots`, `extra_slots`) |
+| `UNKNOWN_MATERIAL_MAPPED_TO_PLA` | `hold` | Hold for review | Unrecognized polymer mapped to `Elegoo PLA Basic @ECC2` (`slot`, `source_material`, `target_preset`) |
+| `SUPPORT_MATERIAL_MAPPED_TO_PLA` | `hold` | Hold for review | Dedicated/soluble support filament (`PVA`/`BVOH`/`HIPS`/`Support`) mapped to `Elegoo PLA @ECC2` (`slot`, `source_material`, `target_preset`) |
+| `TPU_BYPASS_CANVAS` | `hold` | Hold for review | TPU filament (`85A`/`90A`/`95A`/`Rapid`/`72D`/`AMS`) requiring direct spool feed or CANVAS check (`slot`, `subtype`, `source_material`, `target_preset`) |
+| `OBJECT_EXCEEDS_BUILD_VOLUME` | `hold` | Hold for review | Object bounding box exceeds `256 × 256 × 256 mm` and was left unscaled (`object_name`, `dimensions_mm`, `build_volume_mm`) |
+| `UNCLASSIFIED_WARNING` | `hold` | Hold for review | Defensive fallback code if an uncategorized warning string is ever emitted |
+
+---
+
 ## Development & Testing
 
 Install development dependencies (includes `pytest`, kept out of production `requirements.txt`):
@@ -274,13 +418,13 @@ pip install -r requirements-dev.txt
 Run bytecode compilation check and unit/API tests:
 ```bash
 python -m compileall -q cc2conv
-pytest -q
+python -m pytest -q
 ```
 
 - **Binary Test Fixtures & Compatibility Scope**: Large sample `.3mf` files under `tests/fixtures/` are gitignored and not committed to the repository. On a fresh clone without fixtures, golden-fixture tests as well as the 7z/RAR repackaging and loose/ZIP preview tests that look up `tests/fixtures/bambu_motormounts.3mf` skip cleanly, while all synthetic unit, security, geometry, XML, WAL, config, archive, and API tests run and pass. Note: compatibility with OrcaSlicer, Anycubic Slicer Next, SuperSlicer, RAR5 extraction, and ElegooSlicer desktop import is verified via structural/unit tests when those external binaries/fixtures are absent.
 - **Profile Bundle Regeneration**: `scripts/build_profile_bundle.py` requires ElegooSlicer/OrcaSlicer profiles (and `ELEGOO_KEYS_FILE` if outside standard install paths) and refuses to overwrite `cc2_profiles_bundle.json` if machine, process, or filament results are empty.
 - **Live E2E Script**: `tests/verify_live_e2e.py` supports `CC2_URL`, `MANYFOLD_URL`, `CC2_ADMIN_TOKEN`, and `MANYFOLD_OAUTH_SCOPES` (needs `delete` for cleanup).
-- To run the golden-fixture tests locally, place sample `.3mf` files (`bambu_motormounts.3mf`, `elegoo_walker_holder.3mf`, `prusa_multicolor_spider.3mf`, `freecad_plain.3mf`, and optionally `creality_axolotl.3mf`) in `tests/fixtures/` and re-run `pytest -q`.
+- To run the golden-fixture tests locally, place sample `.3mf` files (`bambu_motormounts.3mf`, `elegoo_walker_holder.3mf`, `prusa_multicolor_spider.3mf`, `freecad_plain.3mf`, and optionally `creality_axolotl.3mf`) in `tests/fixtures/` and re-run `python -m pytest -q`.
 
 ---
 

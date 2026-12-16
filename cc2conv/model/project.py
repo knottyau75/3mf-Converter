@@ -1,7 +1,16 @@
 """Canonical project intermediate representation (IR) for 3MF conversion."""
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
+
+from cc2conv.model.warnings import (
+    SEVERITY_HOLD,
+    SEVERITY_INFO,
+    UNCLASSIFIED_WARNING,
+    WarningItem,
+    default_severity_for_code,
+)
 
 
 @dataclass
@@ -92,6 +101,7 @@ class ConversionReport:
     clamped_settings: list[ClampedItem] = field(default_factory=list)
     dropped_keys: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    warning_details: list[WarningItem] = field(default_factory=list)
     total_objects: int = 0
     total_triangles: int = 0
     painted_triangles: int = 0
@@ -99,7 +109,53 @@ class ConversionReport:
     skip_reason: str = ""
     error: str = ""
 
+    def add_warning(
+        self,
+        code: str,
+        message: str,
+        context: dict[str, Any] | None = None,
+        severity: str | None = None,
+    ) -> None:
+        eff_sev = severity or default_severity_for_code(code)
+        self.warnings.append(message)
+        self.warning_details.append(
+            WarningItem(
+                code=code,
+                severity=eff_sev,
+                message=message,
+                context=dict(context) if context else {},
+            )
+        )
+
     def to_dict(self) -> dict[str, Any]:
+        detail_dicts: list[dict[str, Any]] = [w.to_dict() for w in self.warning_details]
+        covered_counts = Counter(w.message for w in self.warning_details)
+        for raw_msg in self.warnings:
+            if covered_counts[raw_msg] > 0:
+                covered_counts[raw_msg] -= 1
+            else:
+                detail_dicts.append(
+                    {
+                        "code": UNCLASSIFIED_WARNING,
+                        "severity": SEVERITY_HOLD,
+                        "message": raw_msg,
+                        "context": {},
+                    }
+                )
+        if self.clamped_settings and not any(d["code"] == "SETTINGS_CLAMPED" for d in detail_dicts):
+            clamped_keys = list(dict.fromkeys(c.key for c in self.clamped_settings))
+            detail_dicts.append(
+                {
+                    "code": "SETTINGS_CLAMPED",
+                    "severity": SEVERITY_INFO,
+                    "message": f"Clamped {len(self.clamped_settings)} setting(s) to Elegoo CC2 + CANVAS limits.",
+                    "context": {
+                        "count": len(self.clamped_settings),
+                        "keys": clamped_keys,
+                    },
+                }
+            )
+        warning_codes = list(dict.fromkeys(d["code"] for d in detail_dicts))
         return {
             "source_file": self.source_file,
             "output_file": self.output_file,
@@ -132,6 +188,8 @@ class ConversionReport:
             ],
             "dropped": self.dropped_keys,
             "warnings": self.warnings,
+            "warning_codes": warning_codes,
+            "warning_details": detail_dicts,
         }
 
 
