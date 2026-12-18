@@ -95,20 +95,39 @@ def compose_transform_3x4(parent_tr: str, child_tr: str) -> str:
     return format_transform_3x4(out)
 
 
-def _extruder_from_paint_nibble(nibble: str) -> int | None:
-    s = (nibble or "").strip()
+def _extruders_from_paint(code: str) -> set[int]:
+    """Return every 1-based extruder index in an Orca/Prusa TriangleSelector string, including partly painted triangles."""
+    s = (code or "").strip()
     if not s:
-        return None
-    if s == "4":
-        return 1
-    if s == "8":
-        return 2
-    if s.upper().endswith("C") and len(s) >= 2:
-        try:
-            return int(s[:-1], 16) + 3
-        except ValueError:
-            return None
-    return None
+        return set()
+    try:
+        digits = [int(c, 16) for c in reversed(s)]
+    except ValueError:
+        return set()
+    found: set[int] = set()
+    pos, pending = 0, 1
+    while pending and pos < len(digits):
+        digit = digits[pos]
+        pos += 1
+        pending -= 1
+        split_sides = digit & 0b11
+        if split_sides:
+            pending += split_sides + 1  # split node: child pieces follow
+            continue
+        state = digit >> 2
+        if state == 3:  # 3 or more: value encoded in next nibble(s)
+            if pos >= len(digits):
+                break
+            state = digits[pos] + 3
+            pos += 1
+            if state == 18:
+                if pos >= len(digits):
+                    break
+                state = digits[pos] + 18
+                pos += 1
+        if state:
+            found.add(state)
+    return found
 
 
 def _parse_positive_slot(val: object) -> int:
@@ -131,6 +150,7 @@ def _is_truthy_flag(val: object) -> bool:
 def compute_used_extruders(ir: ProjectIR) -> set[int]:
     """Derive 1-based filament slot indices actually referenced by objects, parts, painted triangles, or active settings."""
     used: set[int] = set()
+    seen_paint: set[str] = set()
     supports_active = (
         _is_truthy_flag(ir.source_settings.get("enable_support"))
         or _parse_positive_slot(ir.source_settings.get("raft_layers")) >= 1
@@ -164,9 +184,10 @@ def compute_used_extruders(ir: ProjectIR) -> set[int]:
                     supports_active = True
                 pc = tri.get("paint_color")
                 if pc:
-                    ext = _extruder_from_paint_nibble(str(pc))
-                    if ext is not None:
-                        used.add(ext)
+                    pc_str = str(pc)
+                    if pc_str not in seen_paint:
+                        seen_paint.add(pc_str)
+                        used.update(_extruders_from_paint(pc_str))
 
     for fk in ("wall_filament", "sparse_infill_filament", "solid_infill_filament"):
         f_idx = _parse_positive_slot(ir.source_settings.get(fk))

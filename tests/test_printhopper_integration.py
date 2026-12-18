@@ -552,3 +552,124 @@ def test_issue_1_unused_filaments_do_not_trigger_canvas_overflow(tmp_path: Path)
     assert hold_w["context"]["extra_slots"] == [6]
     assert "#6 (#666666)" in hold_w["message"]
     assert "#5" not in hold_w["message"]
+
+
+def test_partly_painted_triangles_count_used_extruders(tmp_path: Path) -> None:
+    """Issue #2: partly painted TriangleSelector strings must mark all referenced filament slots as used."""
+    from cc2conv.readers._common import _extruders_from_paint
+
+    assert _extruders_from_paint("0") == set()
+    assert _extruders_from_paint("") == set()
+    assert _extruders_from_paint("invalid") == set()
+    assert _extruders_from_paint("C") == set()  # truncated extension nibble
+    assert _extruders_from_paint("4") == {1}
+    assert _extruders_from_paint("8") == {2}
+    assert _extruders_from_paint("0C") == {3}
+    assert _extruders_from_paint("0FC") == {18}
+    assert _extruders_from_paint("44843") == {1, 2}
+    assert _extruders_from_paint("43C2C43") == {1, 5, 6}
+    # Nested split: root splits 1 side (2 children: leaf 8 -> ext 2, and split 3 sides -> 4 children with 4, 4, 2C, 4)
+    assert _extruders_from_paint("42C44381") == {1, 2, 5}
+
+    def _painted_box_mesh(paint_by_tri: dict[int, str]) -> str:
+        verts = (
+            '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            '<vertex x="10" y="10" z="0"/><vertex x="0" y="10" z="0"/>'
+            '<vertex x="0" y="0" z="10"/><vertex x="10" y="0" z="10"/>'
+            '<vertex x="10" y="10" z="10"/><vertex x="0" y="10" z="10"/>'
+        )
+        raw_tris = [
+            (0, 1, 2), (0, 2, 3),
+            (4, 5, 6), (4, 6, 7),
+            (0, 1, 5), (0, 5, 4),
+            (2, 3, 7), (2, 7, 6),
+            (1, 2, 6), (1, 6, 5),
+            (0, 3, 7), (0, 7, 4),
+        ]
+        tris_xml = []
+        for idx, (v1, v2, v3) in enumerate(raw_tris):
+            pc = paint_by_tri.get(idx)
+            attr = f' paint_color="{pc}"' if pc else ""
+            tris_xml.append(f'<triangle v1="{v1}" v2="{v2}" v3="{v3}"{attr}/>')
+        return f"<mesh><vertices>{verts}</vertices><triangles>{''.join(tris_xml)}</triangles></mesh>"
+
+    # 1. Inline mesh: 6 colours, #1-#4 whole and #5/#6 ONLY in partly painted triangle 43C2C43
+    inline_6_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{NS_CORE}">'
+        f'<resources><object id="1" type="model">{_painted_box_mesh({0: "4", 1: "8", 2: "0C", 3: "1C", 4: "43C2C43"})}</object></resources>'
+        '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build></model>'
+    )
+    cfg_6 = {
+        "printer_model": "Bambu Lab X1 Carbon",
+        "nozzle_diameter": ["0.4"],
+        "layer_height": "0.20",
+        "filament_type": ["PLA"] * 6,
+        "filament_settings_id": ["Bambu PLA Basic @BBL X1C"] * 6,
+        "filament_colour": ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666"],
+    }
+    src_6 = _make_3mf(
+        tmp_path / "six_partly_inline.3mf",
+        {"3D/3dmodel.model": inline_6_xml, "Metadata/project_settings.config": json.dumps(cfg_6)},
+    )
+    rep_6 = convert_single_3mf(src_6, out_path=tmp_path / "six_partly_inline - CC2.3mf", force=True).to_dict()
+    assert [f["used"] for f in rep_6["target"]["filaments"]] == [True, True, True, True, True, True]
+    assert "FILAMENT_COUNT_EXCEEDS_CANVAS" in rep_6["warning_codes"]
+
+    # 2. Submodel (3D/Objects/*.model): 2 colours, #2 ONLY in partly painted triangle 44843 -> prime tower enabled
+    ns_p = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+    root_2_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{NS_CORE}" xmlns:p="{ns_p}">'
+        '<resources>'
+        '<object id="1" type="model"><components><component p:path="/3D/Objects/obj_1.model" objectid="2"/></components></object>'
+        '</resources>'
+        '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build></model>'
+    )
+    sub_2_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{NS_CORE}">'
+        f'<resources><object id="2" type="model">{_painted_box_mesh({0: "44843"})}</object></resources></model>'
+    )
+    cfg_2 = {
+        "printer_model": "Bambu Lab X1 Carbon",
+        "nozzle_diameter": ["0.4"],
+        "layer_height": "0.20",
+        "filament_type": ["PLA", "PLA"],
+        "filament_settings_id": ["Bambu PLA Basic @BBL X1C"] * 2,
+        "filament_colour": ["#FF0000", "#00FF00"],
+    }
+    src_2 = _make_3mf(
+        tmp_path / "two_partly_submodel.3mf",
+        {
+            "3D/3dmodel.model": root_2_xml,
+            "3D/Objects/obj_1.model": sub_2_xml,
+            "Metadata/project_settings.config": json.dumps(cfg_2),
+        },
+    )
+    out_2 = tmp_path / "two_partly_submodel - CC2.3mf"
+    rep_2 = convert_single_3mf(src_2, out_path=out_2, force=True).to_dict()
+    assert [f["used"] for f in rep_2["target"]["filaments"]] == [True, True]
+    with zipfile.ZipFile(out_2, "r") as zf:
+        out_proj_2 = json.loads(zf.read("Metadata/project_settings.config"))
+        assert out_proj_2["enable_prime_tower"] == "1"
+
+    # 3. PrusaSlicer 1-colour INI + mmu_segmentation="44843" -> 2 filaments detected & used
+    prusa_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="{NS_CORE}" '
+        'xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">'
+        '<resources><object id="1" type="model">'
+        + _painted_box_mesh({0: "44843"}).replace('paint_color="44843"', 'slic3rpe:mmu_segmentation="44843"')
+        + '</object></resources>'
+        '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build></model>'
+    )
+    src_prusa = _make_3mf(
+        tmp_path / "prusa_partly.3mf",
+        {
+            "3D/3dmodel.model": prusa_xml,
+            "Metadata/Slic3r_PE.config": "printer_model = MK4\nnozzle_diameter = 0.4\nfilament_colour = #FF0000\n",
+        },
+    )
+    out_prusa = tmp_path / "prusa_partly - CC2.3mf"
+    rep_prusa = convert_single_3mf(src_prusa, out_path=out_prusa, force=True).to_dict()
+    assert [f["used"] for f in rep_prusa["target"]["filaments"]] == [True, True]
+    with zipfile.ZipFile(out_prusa, "r") as zf:
+        out_proj_p = json.loads(zf.read("Metadata/project_settings.config"))
+        assert out_proj_p["enable_prime_tower"] == "1"

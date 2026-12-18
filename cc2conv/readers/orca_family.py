@@ -19,7 +19,7 @@ import re
 from cc2conv.readers._common import (
     NS_P,
     OpcIndex,
-    _extruder_from_paint_nibble,
+    _extruders_from_paint,
     compose_transform_3x4,
     compute_used_extruders,
     get_unit_scale,
@@ -615,13 +615,17 @@ def read_orca_family_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
 
     used_extruders = compute_used_extruders(ir)
     paint_nib_re = re.compile(rb'(?:paint_color|mmu_segmentation)="([^"]+)"')
+    seen_paint: set[bytes] = set()
     for obj in ir.objects:
         for pt in obj.parts:
             if pt.raw_model_xml and pt.painted_triangles_count > 0:
                 for m in paint_nib_re.finditer(pt.raw_model_xml):
-                    ext = _extruder_from_paint_nibble(m.group(1).decode("utf-8", errors="ignore"))
-                    if ext is not None:
-                        used_extruders.add(ext)
+                    raw_code = m.group(1)
+                    if raw_code not in seen_paint:
+                        seen_paint.add(raw_code)
+                        used_extruders.update(
+                            _extruders_from_paint(raw_code.decode("utf-8", errors="ignore"))
+                        )
     for slot in ir.filaments:
         slot.used = slot.index in used_extruders
 

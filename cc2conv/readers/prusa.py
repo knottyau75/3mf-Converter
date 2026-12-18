@@ -7,6 +7,7 @@ from lxml import etree
 from cc2conv.mapping.keys_prusa import translate_prusa_ini
 from cc2conv.readers._common import (
     OpcIndex,
+    _extruders_from_paint,
     compute_used_extruders,
     get_unit_scale,
     parse_xml_strict,
@@ -191,15 +192,9 @@ def read_prusa_3mf(zf: zipfile.ZipFile, source_path: str) -> ProjectIR:
                 if alow.endswith("mmu_segmentation") or alow.endswith("paint_color"):
                     t_dict["paint_color"] = attr_v
                     painted_cnt += 1
-                    # Estimate highest extruder referenced by paint nibble
-                    if attr_v == "8":
-                        max_extruder_seen = max(max_extruder_seen, 2)
-                    elif attr_v.endswith("C") or attr_v.endswith("c"):
-                        try:
-                            hi = int(attr_v[:-1] or "0", 16)
-                            max_extruder_seen = max(max_extruder_seen, hi + 3)
-                        except Exception:
-                            max_extruder_seen = max(max_extruder_seen, 4)
+                    exts = _extruders_from_paint(attr_v)
+                    if exts:
+                        max_extruder_seen = max(max_extruder_seen, max(exts))
                 elif alow.endswith("custom_supports") or alow.endswith("paint_supports"):
                     t_dict["paint_supports"] = attr_v
                 elif alow.endswith("custom_seam") or alow.endswith("paint_seam"):
